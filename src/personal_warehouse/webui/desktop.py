@@ -1,9 +1,11 @@
 """Desktop window: the web interface inside a native window (pywebview, WebView2 on Windows)."""
 from pathlib import Path
+import threading
 
-from personal_warehouse.core.database import auto_backup
+from personal_warehouse import win_notify
 from personal_warehouse.i18n import tr
 from personal_warehouse.webui.api import Api
+from personal_warehouse.webui.notifier import Notifier
 
 STATIC = Path(__file__).with_name("static")
 
@@ -33,24 +35,38 @@ def _windows_icon(title):
         pass
 
 
-def run():
+def _notifications(api, window):
+    """Windows notifications for the open app, and the entries for the check while it is closed. Neither may stop the app."""
+    def work():
+        try:
+            from personal_warehouse import closed_check
+            closed_check.repair()
+        except Exception:                                         # noqa: BLE001 - tried again at the next start
+            pass
+    if api._notifier is None:
+        threading.Thread(target=work, daemon=True).start()
+        if win_notify.available() and window.native is not None:
+            sender = win_notify.WindowNotifier(window.native, lambda page: api._push("onNotice", page))
+            window.native.FormClosing += lambda *_: sender.close()
+            api._notifier = Notifier(sender.send)
+            api._notifier.start()
+
+
+def run(start=""):
     """Open the window and block until it is closed. Raises ImportError when pywebview is not installed."""
     import sys
     import webview
-    if sys.platform == "win32":
-        try:                                                       # own taskbar identity (not "python.exe")
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PersonalWarehouse.App")
-        except Exception:                                          # noqa: BLE001
-            pass
+    win_notify.identity()                                          # own taskbar identity (not "python.exe")
     api = Api()
+    api._start = start                                             # "low": opened by clicking a notification
     window = webview.create_window(
         tr("app_name"), url=str(STATIC / "index.html"), js_api=api, width=1360, height=860,
         min_size=(940, 600), background_color="#FFF3E0", text_select=False)
     api._attach(window)
-    window.events.closed += lambda: auto_backup(overwrite=True)
+    window.events.closed += lambda: api._finish()              # backup + cloud copy; does nothing after Api.quit
     if sys.platform == "win32":
         window.events.shown += lambda: _windows_icon(tr("app_name"))
+        window.events.shown += lambda: _notifications(api, window)
     # Windows (WinForms) cannot build its icon from a PNG and crashes, so there we only use _windows_icon() above
     # (and the .exe's own icon). The Linux (GTK/Qt) backends accept the PNG.
     icon = STATIC / "icon.png"
@@ -58,3 +74,4 @@ def run():
         webview.start(icon=str(icon))
     else:
         webview.start()
+    api._finish()                                                  # wait here, so the app lock is held until the copy is done

@@ -1,8 +1,8 @@
-"""Storage map page (3 sections x 8 parts)."""
+"""Storage map page (sections and parts as chosen in the main window)."""
 
 import tkinter as tk
 
-from personal_warehouse.config import PARTS, SECTIONS
+from personal_warehouse.config import LAYOUT
 from personal_warehouse.core.database import db
 from personal_warehouse.core.formatting import make_location, parse_location, qty_fmt
 from personal_warehouse.i18n import tr
@@ -13,18 +13,18 @@ from personal_warehouse.ui.widgets import Flow, card, lbl
 class LocationsPage:
     def _build_locations(self):
         f = self.locations_tab
-        self._page_head(f, tr("map_title"), tr("map_sub"))
+        self._page_head(f, tr("map_title"), f'{tr("map_sub")} {tr("pl_tk")}')
         # 4 x 2 on wide windows, 2 x 4 on medium ones, one column when narrow (A at the start side, also in RTL)
         flow = Flow(f, self.rtl, [(px(1100), 4), (px(640), 2)], gap=10)
         flow.frame.pack(fill="both", expand=True)
         self.location_buttons = {}
-        for s in SECTIONS:
+        for s, parts in LAYOUT.items():
             c = card(flow.frame, padx=sp("md"), pady=sp("sm"))
             lbl(c, tr("section_big", s), TS["section"], True, C["title"], C["card"],
                 anchor=self.a1, justify=self.just).pack(fill="x", pady=(0, sp("xs")))
             row = tk.Frame(c, bg=C["card"])
             row.pack(fill="both", expand=True)
-            for p in PARTS:
+            for p in parts:
                 code = make_location(s, p)
                 # theme-aware cell: resting bg/fg follow the palette so occupied / empty read
                 # correctly in dark mode; hover uses the accent tint.

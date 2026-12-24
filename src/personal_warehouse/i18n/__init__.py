@@ -6,7 +6,7 @@ To add a language, add it to ``LANGS`` in ``core.py`` and give every ``_t(...)``
 from personal_warehouse.config import CONDITIONS, MOVE_KEYS, UNITS
 from personal_warehouse.i18n.core import LANGS, TR, add, current as current_lang, set_language, tr
 from personal_warehouse.i18n.strings import (  # noqa: F401  (importing registers the texts)
-    common, dashboard, export, inventory, item_form, labels, locations, movements, scan, settings, webui)
+    common, dashboard, export, importing, inventory, item_form, labels, locations, movements, notices, places, reports, stocktake, scan, settings, slips, webui)
 
 __all__ = ["LANGS", "TR", "add", "tr", "current_lang", "set_language", "cond_t", "unit_t", "mv_t", "from_label"]
 

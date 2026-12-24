@@ -17,8 +17,8 @@ _t("h_engine", "Động cơ / Ứng dụng", "Engine / Application", "المحر
 _t("h_location", "Vị trí", "Location", "الموقع")
 _t("h_condition", "Tình trạng", "Condition", "الحالة")
 _t("h_qty", "SL", "Qty", "الكمية")
-_t("h_buy", "Giá nhập", "Buy (USD)", "الشراء (USD)")
-_t("h_sell", "Giá bán", "Sell (USD)", "البيع (USD)")
+_t("h_buy", "Giá nhập", "Buy (¤)", "الشراء (¤)")
+_t("h_sell", "Giá bán", "Sell (¤)", "البيع (¤)")
 _t("inv_summary", "{0} mục • {1} sản phẩm • giá trị nhập {2}   (cam = sắp hết, đỏ = hết hàng)",
    "{0} records • {1} units • purchase value {2}   (orange = low, red = out of stock)",
    "{0} سجل • {1} وحدة • قيمة الشراء {2}   (برتقالي = منخفض، أحمر = نافد)")

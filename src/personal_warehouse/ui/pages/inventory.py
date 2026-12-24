@@ -4,9 +4,10 @@ import tkinter as tk
 from tkinter import ttk
 from tkinter import messagebox
 
-from personal_warehouse.config import CONDITIONS, PARTS, SEARCH_COLS, SECTIONS, SORT_SQL
+from personal_warehouse.config import CONDITIONS, LAYOUT, SECTIONS, order_by
 from personal_warehouse.core.database import db
 from personal_warehouse.core.formatting import item_name, make_location, money, parse_location, qty_fmt
+from personal_warehouse.core.search import item_texts, search
 from personal_warehouse.i18n import cond_t, from_label, tr, unit_t
 from personal_warehouse.ui.theme import C, fnt, px
 from personal_warehouse.ui.widgets import Flow, btn, card, lbl, make_tree
@@ -36,7 +37,7 @@ class InventoryPage:
         self.search_var.trace_add("write", lambda *a: self._debounce_search())
         self.loc_filter = tk.StringVar(value=tr("all_locations"))
         loc_values = [tr("all_locations")] + [tr("section_n", s) for s in SECTIONS] + \
-                     [make_location(s, p) for s in SECTIONS for p in PARTS]
+                     [make_location(s, p) for s, parts in LAYOUT.items() for p in parts]
         cb = ttk.Combobox(row.frame, textvariable=self.loc_filter, state="readonly", width=8, values=loc_values,
                           justify=self.just)
         self.cond_filter = tk.StringVar(value=tr("all_conditions"))
@@ -112,16 +113,13 @@ class InventoryPage:
         sql, args = ["SELECT * FROM items WHERE 1=1"], []
         if not self.show_archived.get():
             sql.append("AND is_active=1")
-        for tok in self.search_var.get().split():
-            sql.append("AND (" + " OR ".join(f"{c} LIKE ?" for c in SEARCH_COLS) + ")")
-            args += [f"%{tok}%"] * len(SEARCH_COLS)
         lf = self.loc_filter.get()
         if lf != tr("all_locations"):
             sec = next((s for s in SECTIONS if tr("section_n", s) == lf), None)
             if sec:
                 sql.append("AND section=?")
                 args.append(sec)
-            elif lf and lf[0] in SECTIONS:
+            elif lf:
                 s, p = parse_location(lf)
                 sql.append("AND section=? AND part=?")
                 args += [s, p]
@@ -130,9 +128,9 @@ class InventoryPage:
             args.append(from_label(CONDITIONS, cond_t, self.cond_filter.get()))
         if self.low_only.get():
             sql.append("AND (quantity<=0 OR (min_stock>0 AND quantity<=min_stock))")
-        sql.append(f"ORDER BY {SORT_SQL[self.sort_col]} {'DESC' if self.sort_desc else 'ASC'}, name COLLATE NOCASE")
+        sql.append(f"ORDER BY {order_by(self.sort_col, self.sort_desc)}")
         with db() as con:
-            rows = con.execute(" ".join(sql), args).fetchall()
+            rows = search(con.execute(" ".join(sql), args).fetchall(), self.search_var.get(), item_texts)
         units = value = 0.0
         for i, r in enumerate(rows):
             tag = ("odd",) if i % 2 else ()

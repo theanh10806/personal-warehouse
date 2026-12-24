@@ -33,6 +33,10 @@ This includes:
 
 This data never leaves your device. We have no access to it.
 
+Windows notifications (low stock, failed backups) are created on your device and show item
+names, never prices. They can be switched off in Settings. The check that runs while the App
+is closed is off until you switch it on; it only reads the local database.
+
 ## 4. Camera Permission (Barcode Scanning)
 
 If you use the barcode scanning feature, the App accesses your device camera

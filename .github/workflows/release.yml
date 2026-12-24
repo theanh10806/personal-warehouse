@@ -21,7 +21,7 @@ jobs:
       - name: Tag must match the version in the code
         shell: pwsh
         run: |
-          python -m pip install -e ".[dev,excel,secure]"
+          python -m pip install -e ".[dev,excel,secure,qr]"
           $v = python -c "from personal_warehouse import __version__; print(__version__)"
           if ("v$v" -ne "${{ github.ref_name }}") {
             Write-Error "Tag ${{ github.ref_name }} does not match __version__ $v"
@@ -58,7 +58,7 @@ jobs:
             Output/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Release notes from CHANGELOG
+      - name: Release notes (packaging/release-notes, else CHANGELOG)
         shell: pwsh
         run: python packaging/extract_notes.py "${{ github.ref_name }}" | Out-File -Encoding utf8 notes.md
 

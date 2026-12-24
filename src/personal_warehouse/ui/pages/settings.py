@@ -9,6 +9,7 @@ from tkinter import messagebox
 
 from personal_warehouse import __version__, config
 from personal_warehouse.config import KEEP_AUTO_BACKUPS
+from personal_warehouse.core import options
 from personal_warehouse.core.database import db
 from personal_warehouse.core.translator import translate_online
 from personal_warehouse.i18n import LANGS, current_lang, tr
@@ -18,6 +19,19 @@ from personal_warehouse.ui.widgets import btn, card, lbl
 
 
 class SettingsPage:
+    def change_currency(self, code):
+        if code == options.currency() or not messagebox.askyesno(
+                tr("cur_title"), tr("cur_ask", options.currency(), code, self._priced_items())):
+            self.set_language(current_lang())                        # rebuild: puts the old choice back in the box
+            return
+        options.set_currency(code)
+        self.set_language(current_lang())                            # every amount and label is drawn again
+
+    @staticmethod
+    def _priced_items():
+        with db() as con:
+            return con.execute("SELECT COUNT(*) FROM items WHERE purchase_price>0 OR selling_price>0").fetchone()[0]
+
     def _build_settings(self):
         f = self.settings_tab
         self._page_head(f, tr("set_title"), tr("set_sub"))
@@ -28,7 +42,9 @@ class SettingsPage:
                  lambda v: self.set_language(next(k for k, n in LANGS.items() if n == v))),
                 (tr("set_theme"), [tr("theme_light"), tr("theme_dark")],
                  tr("theme_dark") if current_theme() == "dark" else tr("theme_light"),
-                 lambda v: self.change_theme("dark" if v == tr("theme_dark") else "light"))]):
+                 lambda v: self.change_theme("dark" if v == tr("theme_dark") else "light")),
+                (tr("cur_title"), [tr("cur_" + c) for c in options.CURRENCIES], tr("cur_" + options.currency()),
+                 lambda v: self.change_currency(next(c for c in options.CURRENCIES if tr("cur_" + c) == v)))]):
             lc, vc = (1, 0) if self.rtl else (0, 1)                  # label at the start side
             lbl(c1, label, 11, True, C["title"], C["card"], anchor=self.a1).grid(
                 row=row, column=lc, sticky=self.a1, pady=8, padx=self.pad(0, 20))
@@ -37,7 +53,7 @@ class SettingsPage:
             cmb.grid(row=row, column=vc, sticky=self.a1)
             cmb.bind("<<ComboboxSelected>>", lambda e, cmb=cmb, cb=cb: cb(cmb.get()))
         lbl(c1, tr("set_rtl"), 9, False, C["muted"], C["card"], anchor=self.a1).grid(
-            row=2, column=0, columnspan=2, sticky=self.a1, pady=(4, 0))
+            row=3, column=0, columnspan=2, sticky=self.a1, pady=(4, 0))
 
         c2 = card(f, padx=20, pady=16)
         c2.pack(fill="x", pady=(14, 0))

@@ -4,13 +4,15 @@ import re
 from pathlib import Path
 
 APP_NAME = "Personal Warehouse"
-SECTIONS = list("ABC")                 # 3 sections: A, B, C
-PARTS = [str(i) for i in range(1, 9)]  # 8 parts per section: 1..8  (24 locations: A1 ... C8)
+SECTIONS = list("ABC")                 # sections of the open warehouse (the user can change them: core/places.py)
+PARTS = [str(i) for i in range(1, 9)]  # every part name in use
+LAYOUT = {s: list(PARTS) for s in SECTIONS}   # section -> its parts; new warehouses have 24 places: A1 ... C8
 CONDITIONS = ["New", "Used", "Damaged", "Refurbished"]
 UNITS = ["pcs", "sets", "boxes", "kg", "L", "m", "pairs", "other"]
 MOVE_TYPES = ["Stock In", "Stock Out", "Adjustment"]
 MOVE_KEYS = {"Stock In": "mv_in", "Stock Out": "mv_out", "Adjustment": "mv_adj", "Opening stock": "mv_open"}
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+CURRENCY = ""                          # set from the open database, see core/options.py
 KEEP_AUTO_BACKUPS = 14      # newest daily copies kept ...
 KEEP_WEEKLY_BACKUPS = 8     # ... plus one per week for 8 weeks ...
 KEEP_MONTHLY_BACKUPS = 12   # ... plus one per month for 12 months
@@ -65,10 +67,15 @@ DB_PATH = DB_DIR / "warehouse.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 
 SEARCH_COLS = ["item_code", "name", "name_ar", "category", "engine_application", "description",
-               "supplier", "notes", "barcode", "(section || part)"]
+               "supplier", "notes", "barcode"]              # and the location, see core/search.py
 SORT_SQL = {"code": "item_code", "name": "name COLLATE NOCASE", "category": "category COLLATE NOCASE",
-            "engine": "engine_application COLLATE NOCASE", "location": "section||part",
+            "engine": "engine_application COLLATE NOCASE", "location": "section COLLATE NOCASE,LENGTH(part),part",
             "condition": "condition", "qty": "quantity", "buy": "purchase_price", "sell": "selling_price"}
+
+
+def order_by(col, desc=False):
+    way = "DESC" if desc else "ASC"
+    return ", ".join(f"{x} {way}" for x in SORT_SQL[col].split(",")) + ", name COLLATE NOCASE"
 
 
 def ensure_dirs():

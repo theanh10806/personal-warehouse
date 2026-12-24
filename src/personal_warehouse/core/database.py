@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -9,10 +10,26 @@ import sqlite3
 
 from personal_warehouse import config
 from personal_warehouse.config import KEEP_AUTO_BACKUPS, SCHEMA_VERSION
+from personal_warehouse.core import options, places
+
+
+_blocked = False
+
+
+class BackupCheckFailed(RuntimeError):
+    """A fresh copy of the database could not be read back, which usually means the database itself is damaged."""
+
+
+def block(flag):
+    """While the recovery screen is showing nothing may open the database (opening a missing file would create it)."""
+    global _blocked
+    _blocked = bool(flag)
 
 
 @contextmanager
 def db():
+    if _blocked:
+        raise RuntimeError("The database is closed until a backup is restored")
     con = sqlite3.connect(config.DB_PATH, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
@@ -50,6 +67,16 @@ def init_db():
         CREATE TABLE IF NOT EXISTS history (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, action TEXT NOT NULL, item_id INTEGER,
             label TEXT, before TEXT, after TEXT, undone INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS slips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, slip_type TEXT NOT NULL, slip_date TEXT NOT NULL,
+            partner TEXT, note TEXT, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS counts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'open',
+            started_at TEXT NOT NULL, finished_at TEXT);
+        CREATE TABLE IF NOT EXISTS count_lines (
+            count_id INTEGER NOT NULL, item_id INTEGER NOT NULL, expected REAL NOT NULL, counted REAL,
+            counted_at TEXT, PRIMARY KEY(count_id, item_id));
         CREATE INDEX IF NOT EXISTS idx_history_item ON history(item_id, id);
         CREATE INDEX IF NOT EXISTS idx_items_name ON items(name);
         CREATE INDEX IF NOT EXISTS idx_items_location ON items(section, part);
@@ -64,12 +91,18 @@ def init_db():
         _add_column(con, "movements", "qty_before", "REAL")
         _add_column(con, "movements", "qty_after", "REAL")
         _add_column(con, "movements", "unit_price", "REAL")
+        _add_column(con, "movements", "slip_id", "INTEGER")
+        _add_column(con, "movements", "unit_cost", "REAL")           # purchase price when the goods left
+        _add_column(con, "movements", "created_at", "TEXT")          # when it was typed; movement_date is when it happened
+        con.execute("CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(movement_date)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_movements_item ON movements(item_id, id)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_items_barcode ON items(barcode)")
         if version < 2:                                    # v2 parts A/B/C -> 1/2/3 (one-time data change)
             con.execute("UPDATE items SET part='1' WHERE part='A'")
             con.execute("UPDATE items SET part='2' WHERE part='B'")
             con.execute("UPDATE items SET part='3' WHERE part='C'")
+        options.load(con, version)
+        places.load(con)
         con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
@@ -88,16 +121,19 @@ def pre_migration_backup():
             temporary = target.with_suffix(".tmp")
             try:
                 if not verified_backup(temporary):
-                    raise RuntimeError("Pre-migration backup verification failed")
+                    raise BackupCheckFailed("Pre-migration backup verification failed")
                 os.replace(temporary, target)
             finally:
                 temporary.unlink(missing_ok=True)
 
 
 def record_movement(con, item_id, typ, qty, reason, price, before, after):
-    con.execute("""INSERT INTO movements(item_id,movement_type,quantity,reason,movement_date,
-                   qty_before,qty_after,unit_price) VALUES(?,?,?,?,?,?,?,?)""",
-                (item_id, typ, qty, reason, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), before, after, price))
+    """A row that happens now and changes no stock itself: opening stock, or the adjustment of an undo. Everything else
+    goes through ``core/ledger.py``."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    con.execute("""INSERT INTO movements(item_id,movement_type,quantity,reason,movement_date,qty_before,qty_after,
+                   unit_price,unit_cost,created_at) VALUES(?,?,?,?,?,?,?,?,(SELECT purchase_price FROM items WHERE id=?),?)""",
+                (item_id, typ, qty, reason, now, before, after, price, item_id, now))
 
 
 def backup_db_to(path):
@@ -163,18 +199,63 @@ def prune_backups(folder=None, today=None):
     for _, f in dated:
         if f not in keep:
             f.unlink(missing_ok=True)
-    for kind in ("before_delete_*.db", "before_v*.db", "before_restore_*.pwbak"):
+    for kind in ("before_delete_*.db", "before_import_*.db", "before_v*.db", "before_restore_*.pwbak"):
         for old in sorted(folder.glob(kind))[:-config.KEEP_SAFETY_BACKUPS]:
             old.unlink(missing_ok=True)
 
 
+_last_problem = None                                         # also kept here: a full disk cannot save settings either
+
+
+def _why(e):
+    text = str(e).lower()
+    if isinstance(e, BackupCheckFailed):
+        return "check"
+    if getattr(e, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) or "disk is full" in text:
+        return "full"
+    if isinstance(e, PermissionError) or "readonly" in text or "unable to open" in text:
+        return "denied"
+    return "other"
+
+
+def _note_backup(error=None):
+    """Remember how the last automatic backup went, for the next screen or the next start."""
+    global _last_problem
+    from personal_warehouse.settings import load_settings, save_settings
+    _last_problem = None if error is None else {
+        "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "code": _why(error), "detail": str(error)[:300]}
+    if _last_problem or load_settings().get("backup_problem"):
+        try:
+            save_settings(backup_problem=_last_problem)
+        except Exception:                                    # noqa: BLE001 - _last_problem still tells this session
+            pass
+
+
+def backup_problem():
+    """{at, code, detail} of a failed automatic backup that no later backup has made good, or None."""
+    from personal_warehouse.settings import load_settings
+    p = _last_problem or load_settings().get("backup_problem")
+    return p if isinstance(p, dict) else None
+
+
 def auto_backup(overwrite):
+    """Today's local backup. Never raises: a failure is remembered, shown to the user and tried again at the next start."""
     target = config.BACKUP_DIR / f"warehouse_{datetime.now():%Y%m%d}.db"
     try:
-        if overwrite or not target.exists():
+        if overwrite or not target.exists() or backup_problem():
             tmp = target.with_name(target.name + ".tmp")        # never replace a good backup with a half-written one
-            if verified_backup(tmp):
+            try:
+                if not verified_backup(tmp):
+                    raise BackupCheckFailed("The copy could not be read back")
                 os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
+            _note_backup()
+    except Exception as e:                                      # noqa: BLE001 - reported on the dashboard
+        _note_backup(e)
+        return False
+    try:
         prune_backups()
-    except Exception:
+    except Exception:                                           # noqa: BLE001 - old copies can wait
         pass
+    return True

@@ -1,5 +1,6 @@
 """The web interface's Python bridge: every rule is exercised through the same calls the page makes."""
 import json
+import re
 import threading
 import urllib.request
 
@@ -186,9 +187,10 @@ def test_http_bridge_serves_page_and_api(api):
     try:
         html = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
         assert 'data-http="1"' in html
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/bootstrap", data=b"[]", method="POST")
+        headers = {"Content-Type": "application/json", "X-Warehouse-Token": re.search(r'data-token="([^"]+)"', html)[1]}
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/bootstrap", data=b"[]", headers=headers)
         assert json.load(urllib.request.urlopen(req))["ok"] is True
-        bad = urllib.request.Request(f"http://127.0.0.1:{port}/api/_attach", data=b"[]", method="POST")
+        bad = urllib.request.Request(f"http://127.0.0.1:{port}/api/_attach", data=b"[]", headers=headers)
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(bad)                          # private methods are not reachable
     finally:

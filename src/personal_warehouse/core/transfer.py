@@ -17,6 +17,8 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 import zipfile
 
 from personal_warehouse import __version__, config
@@ -336,7 +338,8 @@ def restore_db_file(path):
 
 
 # ------------------------------------------------------------------ restore points and backup health
-_KINDS = (("warehouse_", "auto"), ("before_delete_", "delete"), ("before_restore_", "restore"), ("before_v", "upgrade"))
+_KINDS = (("warehouse_", "auto"), ("before_delete_", "delete"), ("before_restore_", "restore"), ("before_recover_", "restore"),
+          ("before_import_", "import"), ("before_v", "upgrade"))
 
 
 def restore_points(limit=40):
@@ -382,13 +385,93 @@ def backup_status(settings):
             "local_count": len(autos), "encrypt": crypto_available()}
 
 
+_sync_lock = threading.Lock()                          # "Back up now" and closing must not write the same file at once
+
+
+def cloud_copies(folder):
+    """Every package in a synced folder, kept ones included; [] when the folder cannot be read."""
+    try:
+        return sorted(Path(folder).glob(f"MyWarehouse[-_]*{EXT}"))
+    except OSError:
+        return []
+
+
+def read_manifest(path):
+    """The manifest of an unprotected package, or None when it cannot be read."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return _read_manifest(z)
+    except Exception:                                    # noqa: BLE001 - not a package, damaged, or not downloaded
+        return None
+
+
+def previous_copy(folder):
+    """(path, items) of the newest readable package in a synced folder, or (None, 0)."""
+    for f in reversed(sorted(Path(folder).glob(f"MyWarehouse_*{EXT}"))):
+        m = read_manifest(f)
+        if m:
+            return f, int(m.get("items") or 0)
+    return None, 0
+
+
+def big_drop(before, now):
+    """True when so many items are gone that the last copy may be the only good one: all, or five and half of them."""
+    return before > 0 and (now == 0 or (before - now >= 5 and now * 2 <= before))
+
+
+def item_count():
+    with db() as con:
+        return con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+
+def _keep_copy(path, items):
+    """Give a package a name that the daily copies never replace or remove. Returns its new path."""
+    day = path.stem.split("_", 1)[1]
+    base = f"MyWarehouse-kept_{day}_" + ("unread" if items is None else f"{items}-items")
+    kept, n = path.with_name(base + EXT), 1
+    while kept.exists():
+        n += 1
+        kept = path.with_name(f"{base}_{n}{EXT}")
+    os.rename(path, kept)
+    return kept
+
+
+def copy_of_today(folder):
+    return Path(folder) / f"MyWarehouse_{datetime.now():%Y%m%d}{EXT}"
+
+
 def sync_to_folder(folder):
-    """Write ``MyWarehouse_<date>.pwbak`` into ``folder`` (replacing today's copy), keep the newest few."""
-    folder = Path(folder)
+    """Write ``MyWarehouse_<date>.pwbak`` into ``folder`` (replacing today's copy), keep the newest few.
+
+    When far fewer items are left than in the last copy, that copy is kept under its own name, for good.
+    The manifest that is returned then has ``kept`` (its name) and ``kept_items``.
+    """
+    with _sync_lock:
+        return _sync_to_folder(Path(folder))
+
+
+def _sync_to_folder(folder):
     if not folder.is_dir():
         raise PackageError("sync_missing")
-    target = folder / f"MyWarehouse_{datetime.now():%Y%m%d}{EXT}"
-    manifest = create_package(target)
+    target = copy_of_today(folder)
+    last, before = previous_copy(folder)
+    kept = moved = None
+    if last and big_drop(before, item_count()):
+        kept = _keep_copy(last, before)
+        moved = last
+    elif target.exists() and last != target:             # today's copy cannot be read here: do not write over it
+        moved, kept = target, _keep_copy(target, None)
+    try:
+        manifest = create_package(target)
+    except BaseException:
+        if kept and not moved.exists():
+            os.rename(kept, moved)
+        raise
+    if kept and moved == last:
+        manifest.update(kept=kept.name, kept_items=before)
+    for left in folder.glob(f"MyWarehouse_*{EXT}.part"):     # half-written by a closing that ran out of time
+        if time.time() - left.stat().st_mtime > 86400:
+            left.unlink(missing_ok=True)
     for old in sorted(folder.glob(f"MyWarehouse_*{EXT}"))[:-KEEP_SYNC_COPIES]:
         old.unlink(missing_ok=True)
     return target, manifest
