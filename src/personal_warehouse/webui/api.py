@@ -21,22 +21,26 @@ import threading
 import time
 import webbrowser
 
-from personal_warehouse import __version__, config, updater
-from personal_warehouse.config import (CONDITIONS, LABEL_KINDS, LABEL_SIZES, LAYOUTS, MOVE_TYPES, PARTS, SEARCH_COLS,
-                                       SECTIONS, SORT_SQL, UNITS)
+from personal_warehouse import __version__, closed_check, config, updater
+from personal_warehouse.config import (CONDITIONS, LABEL_KINDS, LABEL_SIZES, LAYOUT, LAYOUTS, MOVE_TYPES, SECTIONS,
+                                       SORT_SQL, UNITS)
+from personal_warehouse.core import closing
 from personal_warehouse.core.barcode import code128_svg
-from personal_warehouse.core.database import backup_db_to, db, record_movement
-from personal_warehouse.core.exporter import ExcelUnavailable, export_inventory
-from personal_warehouse.core.formatting import (item_name, make_location, money, num, parse_location, photo_file,
-                                                qty_fmt)
+from personal_warehouse.core.closing import Closer
+from personal_warehouse.core.database import auto_backup, backup_db_to, db, record_movement
+from personal_warehouse.core.exporter import ExcelUnavailable, export_inventory, export_report
+from personal_warehouse.core.formatting import (form_number, item_name, make_location, money, num, parse_location, price_text,
+                                                photo_file, qty_fmt, read_back)
 from personal_warehouse.core.labels import build_label_html
 from personal_warehouse.core.scanning import decode_codes
-from personal_warehouse.core.stock import apply_movement, find_item
+from personal_warehouse.core.search import item_texts, search
+from personal_warehouse.core.stock import apply_movement, apply_slip, find_item
 from personal_warehouse import about
-from personal_warehouse.core import history, transfer
+from personal_warehouse.core import history, importer, ledger, notices, options, places, recovery, reports, stocktake, transfer
 from personal_warehouse.core.translator import translate_online
 from personal_warehouse.i18n import LANGS, TR, cond_t, current_lang, from_label, mv_t, tr, unit_t
 from personal_warehouse.i18n import set_language as set_ui_language
+from personal_warehouse.i18n.core import with_currency
 from personal_warehouse.settings import load_settings, save_settings
 
 THEMES = ("light", "dark")
@@ -52,6 +56,10 @@ def safe(fn):
             return {"ok": False, "error": str(e)}
         except Exception as e:                                   # noqa: BLE001 - reported to the user
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        finally:
+            notifier = getattr(args[0], "_notifier", None) if args else None
+            if notifier is not None:                             # it looks a moment later, on its own thread
+                notifier.poke()
     return wrapper
 
 
@@ -85,6 +93,11 @@ class Api:
         self._window = None
         self._bt = None
         self._release = None                                     # latest release found by check_updates
+        self._closer = Closer()                                  # local backup + cloud copy, once per session
+        self._moved_to = None                                    # new data folder chosen in this session
+        self._import = None                                      # (token, table) of the file being looked at
+        self._notifier = None                                    # Windows notifications, set by the desktop window
+        self._start = ""                                         # page to open first
         self._dl = None                                          # state of the running / finished update download
 
     # ------------------------------------------------------------------ plumbing
@@ -127,21 +140,26 @@ class Api:
         return {
             "ok": True, "lang": lang, "rtl": lang == "ar", "langs": LANGS,
             "theme": st.get("theme", "light") if st.get("theme") in THEMES else "light",
-            "strings": {k: (v.get(lang) or v.get("en") or k) for k, v in TR.items()},
-            "sections": SECTIONS, "parts": PARTS,
+            "strings": {k: with_currency(v.get(lang) or v.get("en") or k) for k, v in TR.items()},
+            "currency": options.currency(), "point": options.CURRENCIES[options.currency()][4],
+            "currencies": [{"value": c, "label": tr("cur_" + c)} for c in options.CURRENCIES],
+            "sections": SECTIONS, "layout": {s: list(p) for s, p in LAYOUT.items()},
             "conditions": [{"value": c, "label": cond_t(c)} for c in CONDITIONS],
             "units": [{"value": u, "label": unit_t(u)} for u in UNITS],
             "move_types": [{"value": m, "label": mv_t(m)} for m in MOVE_TYPES],
             "locations": ([{"value": "", "label": tr("all_locations")}]
                           + [{"value": f"sec:{s}", "label": tr("section_n", s)} for s in SECTIONS]
                           + [{"value": f"loc:{make_location(s, p)}", "label": make_location(s, p)}
-                             for s in SECTIONS for p in PARTS]),
+                             for s, parts in LAYOUT.items() for p in parts]),
             "label_sizes": list(LABEL_SIZES), "label_kinds": _label_options(),
             "layouts": [{"value": k, "label": tr("layout_" + k)} for k in LAYOUTS],
             "version": __version__, "data_dir": str(config.DATA_DIR), "backup_name": config.BACKUP_DIR.name,
             "keep_backups": config.KEEP_AUTO_BACKUPS, "auto_update": bool(st.get("auto_update", True)),
             "sync_dir": st.get("sync_dir") or "", "last_sync": st.get("last_sync") or "",
-            "desktop": self._window is not None,
+            "sync_problem": closing.problem_text(st), "recovery": recovery.active(),
+            "desktop": self._window is not None, "start": self._start,
+            "notify": {"on": bool(st.get("notify", True)), "can": self._notifier is not None,
+                       "closed": bool(st.get("notify_closed")), "closed_why": closed_check.why_not()},
         }
 
     @safe
@@ -158,9 +176,69 @@ class Api:
         return {"ok": True}
 
     @safe
+    def set_currency(self, code, confirmed=False):
+        """Change how amounts are shown. Stored numbers stay as they are; the page asks first when there are prices."""
+        if code not in options.CURRENCIES:
+            return {"ok": False, "error": tr("cur_title")}
+        if code != options.currency() and not confirmed:
+            with db() as con:
+                priced, cents = con.execute("""SELECT COUNT(*), COALESCE(SUM(purchase_price<>ROUND(purchase_price)
+                    OR selling_price<>ROUND(selling_price)),0) FROM items WHERE purchase_price>0 OR selling_price>0""").fetchone()
+            if priced:
+                whole = options.CURRENCIES[code][2] == 0
+                return {"ok": False, "needs_confirm": "currency", "title": tr("cur_title"),
+                        "message": tr("cur_ask", options.currency(), code, priced)
+                        + (" " + tr("cur_ask_cents", cents) if whole and cents else "")}
+        options.set_currency(code)
+        return self.bootstrap()
+
+    @safe
     def set_auto_update(self, flag):
         save_settings(auto_update=bool(flag))
         return {"ok": True}
+
+    @safe
+    def set_notify(self, flag):
+        """Notifications while the app is open. Switching on does not report what is already low."""
+        if flag and not load_settings().get("notify", True):
+            notices.settle()
+        save_settings(notify=bool(flag))
+        return {"ok": True}
+
+    @safe
+    def notify_test(self):
+        if self._notifier is None:
+            return {"ok": False, "error": tr("nt_no_here")}
+        try:
+            self._notifier.send(notices.sample_notice())
+        except Exception as e:                                   # noqa: BLE001 - shown to the user
+            return {"ok": False, "error": tr("nt_fail", e)}
+        return {"ok": True, "message": tr("nt_sent")}
+
+    @safe
+    def set_notify_closed(self, flag):
+        """The check while the app is closed: registered in Windows when switched on, removed when switched off."""
+        why = closed_check.why_not()
+        if why:
+            return {"ok": False, "error": why}
+        if not flag:
+            save_settings(notify_closed=False, check_line=None)  # even an entry that stays does nothing from here on
+            return {"ok": True, "message": "" if closed_check.turn_off() else tr("nt_closed_left")}
+        refused = closed_check.turn_on()
+        if len(refused) == 2:
+            closed_check.turn_off()
+            return {"ok": False, "error": tr("nt_closed_fail")}
+        save_settings(notify_closed=True, check_line=None if refused else closed_check.run_line())
+        return {"ok": True, "message": tr("nt_closed_only_" + ("daily" if "sign_in" in refused else "sign_in"))
+                if refused else tr("nt_closed_on")}
+
+    @safe
+    def notify_closed_test(self):
+        why = closed_check.why_not()
+        if why:
+            return {"ok": False, "error": why}
+        closed_check.start_trial()
+        return {"ok": True, "message": tr("nt_sent")}
 
     # ------------------------------------------------------------------ dashboard
     @safe
@@ -183,7 +261,7 @@ class Api:
                 "SELECT section,COUNT(*) n,COALESCE(SUM(quantity),0) u "
                 "FROM items WHERE is_active=1 GROUP BY section")}
             recent = con.execute("""SELECT m.movement_date,m.movement_type,m.quantity,i.name,i.name_ar
-                FROM movements m JOIN items i ON i.id=m.item_id ORDER BY m.id DESC LIMIT 30""").fetchall()
+                FROM movements m JOIN items i ON i.id=m.item_id ORDER BY m.movement_date DESC,m.id DESC LIMIT 30""").fetchall()
             trend = con.execute("""SELECT substr(movement_date,1,10) d, movement_type t, SUM(quantity) q
                 FROM movements WHERE movement_type IN ('Stock In','Stock Out') AND substr(movement_date,1,10)>=?
                 GROUP BY d,t""", (since14,)).fetchall()
@@ -202,8 +280,8 @@ class Api:
             if t["d"] >= since7:
                 net7 += t["q"] if t["t"] == "Stock In" else -t["q"]
         days = [today - timedelta(days=13 - i) for i in range(14)]
-        trend_rows = [{"label": d.strftime("%d/%m"), "in": by_day.get(d.isoformat(), (0, 0))[0],
-                       "out": by_day.get(d.isoformat(), (0, 0))[1]} for d in days]
+        trend_rows = [{"label": d.strftime("%d/%m"), "in": max(0, by_day.get(d.isoformat(), (0, 0))[0]),   # an undone movement counts back
+                       "out": max(0, by_day.get(d.isoformat(), (0, 0))[1])} for d in days]
 
         names = lambda rs, n=3: ", ".join(item_name(a) for a in rs[:n]) + (" …" if len(rs) > n else "")
         outs = [a for a in alerts if a["quantity"] <= 0]
@@ -241,12 +319,12 @@ class Api:
             "trend": trend_rows,
             "sections": [{"s": s, "n": sect.get(s, (0, 0))[0], "u": sect.get(s, (0, 0))[1],
                           "u_text": qty_fmt(sect.get(s, (0, 0))[1])} for s in SECTIONS + legacy],
-            "insights": insights,
+            "insights": insights, "backup_problem": closing.backup_text(),
             "alerts": [{"id": a["id"], "name": item_name(a), "loc": make_location(a["section"], a["part"]),
                         "qty": qty_fmt(a["quantity"]), "min": qty_fmt(a["min_stock"]),
                         "unit": unit_t(a["unit"]), "replenishment": _replenishment(a),
                         "state": "out" if a["quantity"] <= 0 else "low"} for a in alerts],
-            "recent": [{"time": m["movement_date"][5:16], "name": item_name(m), "type": mv_t(m["movement_type"]),
+            "recent": [{"time": m["movement_date"][5:10 if m["movement_date"].endswith(ledger.DAY_END) else 16], "name": item_name(m), "type": mv_t(m["movement_type"]),
                         "kind": {"Stock In": "in", "Stock Out": "out"}.get(m["movement_type"], ""),
                         "qty": qty_fmt(m["quantity"])} for m in recent],
             "remind": {"count": len(alerts), "names": names(alerts, 2), "first_id": alerts[0]["id"]} if alerts else None,
@@ -259,9 +337,6 @@ class Api:
         sql, args = ["SELECT * FROM items WHERE 1=1"], []
         if not f.get("archived"):
             sql.append("AND is_active=1")
-        for tok in str(f.get("search") or "").split():
-            sql.append("AND (" + " OR ".join(f"{c} LIKE ?" for c in SEARCH_COLS) + ")")
-            args += [f"%{tok}%"] * len(SEARCH_COLS)
         loc = str(f.get("location") or "")
         if loc.startswith("sec:") and loc[4:] in SECTIONS:
             sql.append("AND section=?")
@@ -276,9 +351,9 @@ class Api:
         if f.get("low_only"):
             sql.append("AND (quantity<=0 OR (min_stock>0 AND quantity<=min_stock))")
         col = f.get("sort") if f.get("sort") in SORT_SQL else "location"
-        sql.append(f"ORDER BY {SORT_SQL[col]} {'DESC' if f.get('desc') else 'ASC'}, name COLLATE NOCASE")
+        sql.append(f"ORDER BY {config.order_by(col, f.get('desc'))}")
         with db() as con:
-            rows = con.execute(" ".join(sql), args).fetchall()
+            rows = search(con.execute(" ".join(sql), args).fetchall(), f.get("search"), item_texts)
         units = value = 0.0
         out = []
         for r in rows:
@@ -369,8 +444,7 @@ class Api:
         item = {k: r[k] for k in ("id", "item_code", "name", "name_ar", "category", "description",
                                   "engine_application", "barcode", "section", "part", "condition", "unit",
                                   "supplier", "notes", "photo_path")}
-        item.update(quantity=qty_fmt(r["quantity"]), min_stock=qty_fmt(r["min_stock"]),
-                    purchase_price=f'{r["purchase_price"]:g}', selling_price=f'{r["selling_price"]:g}')
+        item.update({k: form_number(r[k]) for k in ("quantity", "min_stock", "purchase_price", "selling_price")})
         return {"ok": True, "item": item, "photo": self._photo_uri(r["photo_path"]),
                 "barcode_svg": code128_svg(r["item_code"]) if r["item_code"] else ""}
 
@@ -404,19 +478,25 @@ class Api:
         old = {}
         if iid:                                                  # an item may keep a location that left the map
             with db() as con:
-                row = con.execute("SELECT section,part FROM items WHERE id=?", (iid,)).fetchone()
+                row = con.execute("SELECT section,part,condition,unit,purchase_price,selling_price FROM items WHERE id=?", (iid,)).fetchone()
             old = dict(row) if row else {}
-        for key in ("section", "part", "condition", "unit"):
-            allowed = {"section": SECTIONS, "part": PARTS, "condition": CONDITIONS, "unit": UNITS}[key]
+        place = (text("section"), text("part"))
+        if not places.exists(*place) and place != (old.get("section"), old.get("part")):
+            return {"ok": False, "error": tr("pl_err_place", make_location(*place)), "field": "part" if place[0] in LAYOUT else "section"}
+        for key, allowed in (("condition", CONDITIONS), ("unit", UNITS)):
             if text(key) not in allowed and text(key) != old.get(key):
                 return {"ok": False, "error": f"{key}?", "field": key}
-        try:
-            buy = round(num(text("purchase_price"), tr("f_buy")), 2)
-            sell = round(num(text("selling_price"), tr("f_sell")), 2)
-            minq = num(text("min_stock"), tr("f_min"))
-            qty = None if iid else num(text("quantity"), tr("f_qty"))
-        except ValueError as e:
-            return {"ok": False, "error": str(e), "title": tr("err_number_title")}
+        numbers = {}
+        for key, label in (("purchase_price", "f_buy"), ("selling_price", "f_sell"), ("min_stock", "f_min"), ("quantity", "f_qty")):
+            if key == "quantity" and iid:                        # stock of an existing item only changes by a movement
+                continue
+            try:
+                numbers[key] = num(text(key), tr(label), price=key.endswith("_price"))
+            except ValueError as e:
+                return {"ok": False, "error": str(e), "title": tr("err_number_title"), "field": key}
+        buy = options.price_round(numbers["purchase_price"], old.get("purchase_price"))
+        sell = options.price_round(numbers["selling_price"], old.get("selling_price"))
+        minq, qty = numbers["min_stock"], numbers.get("quantity")
         if sell and buy and sell < buy and "price_below" not in confirmed:
             return {"ok": False, "needs_confirm": "price_below", "title": tr("price_below_title"),
                     "message": tr("price_below")}
@@ -484,6 +564,12 @@ class Api:
                     pass
         return {"ok": True, "id": iid, "message": tr("saved", text("name"))}
 
+    @safe
+    def read_number(self, text, field, price=False):
+        """How a typed number will be saved, shown beside the box while the user types."""
+        value = num(text, tr(field) if field in TR else "", price=bool(price))
+        return {"ok": True, "text": tr("num_read_as", read_back(options.price_round(value) if price else value))}
+
     # ------------------------------------------------------------------ stock movements
     @staticmethod
     def _choice_label(r):
@@ -492,15 +578,11 @@ class Api:
     @safe
     def movement_items(self, query="", limit=60):
         """Items matching ``query`` (all words must appear in code / name / location)."""
-        sql, args = ["SELECT id,item_code,name,name_ar,section,part FROM items WHERE is_active=1"], []
-        for tok in str(query or "").split():
-            sql.append("AND (item_code LIKE ? OR name LIKE ? OR IFNULL(name_ar,'') LIKE ? OR (section||part) LIKE ? "
-                       "OR IFNULL(barcode,'') LIKE ?)")
-            args += [f"%{tok}%"] * 5
-        sql.append("ORDER BY name COLLATE NOCASE LIMIT ?")
-        args.append(int(limit))
         with db() as con:
-            rows = con.execute(" ".join(sql), args).fetchall()
+            rows = con.execute("SELECT id,item_code,name,name_ar,section,part,barcode FROM items WHERE is_active=1 "
+                               "ORDER BY name COLLATE NOCASE").fetchall()
+        rows = search(rows, query, lambda r: (r["item_code"], r["name"], r["name_ar"], r["barcode"],
+                                              make_location(r["section"], r["part"])))[:max(0, int(limit))]
         return {"ok": True, "items": [{"id": r["id"], "label": self._choice_label(r)} for r in rows]}
 
     @safe
@@ -510,8 +592,8 @@ class Api:
         if not r:
             return {"ok": False, "error": tr("mv_pick2")}
         low = tr("mv_low", qty_fmt(r["min_stock"])) if r["min_stock"] > 0 and r["quantity"] <= r["min_stock"] else ""
-        price = f"{r['purchase_price']:.2f}" if move_type == "Stock In" else \
-            f"{r['selling_price']:.2f}" if move_type == "Stock Out" else ""
+        price = price_text(r["purchase_price"]) if move_type == "Stock In" else \
+            price_text(r["selling_price"]) if move_type == "Stock Out" else ""
         return {"ok": True, "label": self._choice_label(r), "price": price, "state": _stock_state(r),
                 "replenishment": _replenishment(r),
                 "info": tr("mv_info", qty_fmt(r["quantity"]), unit_t(r["unit"]), make_location(r["section"], r["part"]),
@@ -527,18 +609,83 @@ class Api:
             return {"ok": False, "error": tr("mv_type")}
         try:
             q = num(v.get("qty"), tr("mv_qty"))
-            price = round(num(v.get("price"), tr("mv_price")), 2) if str(v.get("price") or "").strip() else None
+            price = options.price_round(num(v.get("price"), tr("mv_price"), price=True)) if str(v.get("price") or "").strip() else None
         except ValueError as e:
             return {"ok": False, "error": str(e), "title": tr("err_number_title")}
         if typ != "Adjustment" and q <= 0:
             return {"ok": False, "error": tr("err_qty")}
         try:
-            r, before, after = apply_movement(iid, typ, q, price, str(v.get("reason") or "").strip())
+            r, before, after = apply_movement(iid, typ, q, price, str(v.get("reason") or "").strip(), v.get("date"))
         except ValueError as e:
             return {"ok": False, "error": str(e), "title": tr("info_title")}
         warn = tr("restock_out") if after <= 0 else tr("restock_low") if r["min_stock"] > 0 and after <= r["min_stock"] else ""
         return {"ok": True, "warn": bool(warn),
                 "message": tr("mv_done", mv_t(typ), item_name(r), qty_fmt(before), qty_fmt(after), unit_t(r["unit"]), warn)}
+
+    @safe
+    def slip_line(self, v):
+        """Check one line of a slip as it is added. Nothing is written yet."""
+        if not v.get("item_id"):
+            return {"ok": False, "error": tr("err_pick_item")}
+        try:
+            q, price = self._slip_numbers(v)
+        except ValueError as e:
+            return {"ok": False, "error": str(e), "title": tr("err_number_title")}
+        with db() as con:
+            r = con.execute("SELECT * FROM items WHERE id=?", (v["item_id"],)).fetchone()
+        if not r:
+            return {"ok": False, "error": tr("mv_pick2")}
+        return {"ok": True, "line": {
+            "item_id": r["id"], "code": r["item_code"], "name": item_name(r), "unit": unit_t(r["unit"]),
+            "place": make_location(r["section"], r["part"]), "qty": form_number(q), "qty_text": qty_fmt(q),
+            "price": "" if price is None else price_text(price), "price_text": "" if price is None else money(price),
+            "sum": q * (price or 0), "sum_text": "" if price is None else money(q * price), "stock": r["quantity"], "stock_text": qty_fmt(r["quantity"])}}
+
+    @staticmethod
+    def _slip_numbers(v):
+        q = num(v.get("qty"), tr("mv_qty"))
+        if q <= 0:
+            raise ValueError(tr("err_qty"))
+        text = str(v.get("price") or "").strip()
+        return q, options.price_round(num(text, tr("mv_price"), price=True)) if text else None
+
+    @safe
+    def money_text(self, value):
+        return {"ok": True, "text": money(value)}
+
+    @safe
+    def save_slip(self, v):
+        """Write a stock-in or stock-out slip with several items, all of it or nothing."""
+        lines = []
+        try:
+            for n, ln in enumerate(v.get("lines") or [], 1):
+                try:
+                    lines.append((int(ln["item_id"]), *self._slip_numbers(ln)))
+                except ValueError as e:
+                    raise ValueError(tr("sl_err_line", n, e)) from None
+            slip, done = apply_slip(v.get("type"), lines, v.get("date"), v.get("partner"), v.get("note"))
+        except ValueError as e:
+            return {"ok": False, "error": str(e), "title": tr("info_title")}
+        short = [item_name(r) for r, _, after in done if after <= 0 or (r["min_stock"] > 0 and after <= r["min_stock"])]
+        return {"ok": True, "slip_id": slip, "warn": bool(short),
+                "message": tr("sl_done", mv_t(v["type"]), slip, len(done))
+                + (" " + tr("sl_low", ", ".join(dict.fromkeys(short[:3]))) if short else "")}
+
+    @safe
+    def slip_info(self, slip_id):
+        """A saved slip with its lines, for reading."""
+        with db() as con:
+            s = con.execute("SELECT * FROM slips WHERE id=?", (int(slip_id),)).fetchone()
+            rows = con.execute("""SELECT m.*,i.item_code,i.name,i.name_ar,i.unit FROM movements m JOIN items i ON i.id=m.item_id
+                                  WHERE m.slip_id=? ORDER BY m.id""", (int(slip_id),)).fetchall()
+        if not s:
+            return {"ok": False, "error": tr("sl_err_gone")}
+        return {"ok": True, "title": tr("sl_title_n", mv_t(s["slip_type"]), s["id"]), "date": ledger.day_text(s["slip_date"]),
+                "partner": s["partner"] or "", "note": s["note"] or "", "undone": abs(sum(r["quantity"] for r in rows)) < 1e-9,
+                "total": money(sum(r["quantity"] * (r["unit_price"] or 0) for r in rows)),
+                "lines": [{"code": r["item_code"], "name": item_name(r), "qty": qty_fmt(r["quantity"]), "unit": unit_t(r["unit"]),
+                           "price": money(r["unit_price"]) if r["unit_price"] is not None else "",
+                           "sum": money(r["quantity"] * r["unit_price"]) if r["unit_price"] is not None else ""} for r in rows]}
 
     @safe
     def movements(self, item_id=None):
@@ -548,9 +695,9 @@ class Api:
             args.append(item_id)
         arrow = "←" if current_lang() == "ar" else "→"
         with db() as con:
-            rows = con.execute(sql + " ORDER BY m.id DESC LIMIT 500", args).fetchall()
+            rows = con.execute(sql + " ORDER BY m.movement_date DESC,m.id DESC LIMIT 500", args).fetchall()
         return {"ok": True, "rows": [{
-            "date": r["movement_date"], "code": r["item_code"], "name": item_name(r),
+            "date": ledger.shown(r), "slip": r["slip_id"], "code": r["item_code"], "name": item_name(r),
             "type": mv_t(r["movement_type"]), "kind": {"Stock In": "in", "Stock Out": "out"}.get(r["movement_type"], ""),
             "qty": qty_fmt(r["quantity"]),
             "change": f"{qty_fmt(r['qty_before'])} {arrow} {qty_fmt(r['qty_after'])}" if r["qty_after"] is not None else "",
@@ -561,6 +708,8 @@ class Api:
     def _scan_result(self, text, mode="lookup", qty="1"):
         """Look a scanned value up (and move stock in Stock In / Stock Out mode). Mirrors the old desktop page."""
         text = (text or "").strip()
+        if mode.startswith("count"):
+            return self._count_scan(text, mode)
         r, code = find_item(text)
         res = {"ok": True, "found": False, "item_id": None, "flash": "", "flash_ok": True, "rows": [],
                "photo": "", "can_move": False, "banner": "NOT FOUND", "changed": False}
@@ -647,7 +796,7 @@ class Api:
         if not cap.isOpened():
             return {"ok": False, "error": tr("cam_open_err"), "title": tr("scan_camera")}
         win = "Scan - press Q or ESC to close"
-        continuous = mode in ("Stock In", "Stock Out")
+        continuous = mode in ("Stock In", "Stock Out", "count:add")
         last, last_t, banner, banner_t = "", 0.0, "", 0.0
         try:
             while True:
@@ -675,10 +824,140 @@ class Api:
             cv2.destroyAllWindows()
         return {"ok": True}
 
+    # ------------------------------------------------------------------ stocktake
+    @staticmethod
+    def _count_label(scope):
+        return tr("section_n", scope) if scope else tr("ct_all")
+
+    def _count_line(self, r, count):
+        diff = None if r["counted"] is None else r["counted"] - r["expected"]
+        outside = count["scope"] and r["section"] != count["scope"]
+        place = make_location(r["section"], r["part"])
+        return {"id": r["id"], "code": r["item_code"], "name": item_name(r), "unit": unit_t(r["unit"]), "place": place,
+                "expected": qty_fmt(r["quantity"] if diff is None else r["expected"]),
+                "counted": "" if diff is None else form_number(r["counted"]), "done": diff is not None,
+                "diff": "" if diff is None else "0" if abs(diff) < 1e-9 else ("+" if diff > 0 else "") + qty_fmt(diff),
+                "sign": 0 if diff is None or abs(diff) < 1e-9 else 1 if diff > 0 else -1,
+                "note": tr("ct_moved") if diff is not None and abs(r["quantity"] - r["expected"]) > 1e-9
+                else tr("ct_elsewhere", place) if outside else ""}
+
+    @staticmethod
+    def _count_totals(rows):
+        diffs = [(r["counted"] - r["expected"], r["purchase_price"]) for r in rows if r["counted"] is not None]
+        off = [d for d in diffs if abs(d[0]) > 1e-9]
+        done = len(diffs)
+        return {"total": len(rows), "done": done, "todo": len(rows) - done, "diff": len(off),
+                "progress": tr("ct_progress", done, len(rows), len(off)),
+                "finish": tr("ct_finish_body", done, len(off), qty_fmt(sum(d for d, _ in off if d > 0)), qty_fmt(-sum(d for d, _ in off if d < 0)),
+                             money(sum(d * p for d, p in off)))}
+
+    @safe
+    def count_state(self):
+        """The open stocktake, or the areas for a new one and the earlier stocktakes."""
+        with db() as con:
+            c = stocktake.current(con)
+            if c:
+                return {"ok": True, "open": {"id": c["id"], "title": tr("ct_n", c["id"]), "scope": self._count_label(c["scope"]),
+                                             "note": c["note"] or "", "started": tr("ct_started", c["started_at"][:16]),
+                                             **self._count_totals(stocktake.rows(con, c))}}
+            past = con.execute("""SELECT c.*,COUNT(l.item_id) n,SUM(CASE WHEN ABS(l.counted-l.expected)>1e-9 THEN 1 ELSE 0 END) d
+                                  FROM counts c LEFT JOIN count_lines l ON l.count_id=c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 50""").fetchall()
+        return {"ok": True, "open": None,
+                "scopes": [{"value": "", "label": tr("ct_all")}] + [{"value": s, "label": tr("section_n", s)} for s in SECTIONS],
+                "past": [{"id": p["id"], "title": tr("ct_n", p["id"]), "date": (p["finished_at"] or p["started_at"])[:16], "scope": self._count_label(p["scope"]),
+                          "note": p["note"] or "", "status": tr("ct_st_" + p["status"]), "kind": {"done": "ok"}.get(p["status"], "flat"),
+                          "n": p["n"], "diff": p["d"] or 0} for p in past]}
+
+    @safe
+    def count_start(self, scope="", note=""):
+        return {"ok": True, "id": stocktake.start(scope, note)}
+
+    @safe
+    def count_rows(self, which="todo", query="", limit=200):
+        with db() as con:
+            c = stocktake.current(con)
+            if not c:
+                return {"ok": False, "error": tr("ct_err_none")}
+            rows = stocktake.rows(con, c)
+        totals = self._count_totals(rows)
+        keep = {"todo": lambda r: r["counted"] is None, "done": lambda r: r["counted"] is not None,
+                "diff": lambda r: r["counted"] is not None and abs(r["counted"] - r["expected"]) > 1e-9}.get(which)
+        rows = [r for r in rows if keep is None or keep(r)]
+        if str(query or "").strip():
+            rows = search(rows, query, lambda r: (r["item_code"], r["name"], r["name_ar"], r["barcode"], make_location(r["section"], r["part"])))
+        return {"ok": True, **totals, "count": len(rows), "rows": [self._count_line(r, c) for r in rows[:max(0, int(limit))]]}
+
+    def _count_one(self, iid):
+        with db() as con:
+            c = stocktake.current(con)
+            if not c:
+                raise ValueError(tr("ct_err_none"))
+            r = con.execute("SELECT i.*,l.expected,l.counted FROM items i LEFT JOIN count_lines l ON l.item_id=i.id AND l.count_id=? WHERE i.id=?",
+                            (c["id"], iid)).fetchone()
+        line = self._count_line(r, c)
+        line["was"] = tr("ct_was", qty_fmt(r["counted"])) if line["done"] else ""
+        return line, r
+
+    def _count_scan(self, text, mode):
+        """One scan of the open stocktake: ``count:add`` adds 1, ``count:type`` only finds the item."""
+        r, code = find_item(text)
+        res = {"ok": True, "count": True, "found": False, "banner": "NOT FOUND", "changed": False,
+               "head": tr("scan_notfound", code) if code else tr("scan_not_wh")}
+        if not r:
+            return res
+        if not r["is_active"]:
+            return {**res, "head": tr("ct_archived"), "banner": "ERROR"}
+        if mode == "count:add":
+            stocktake.record(r["id"], 1.0, add=True)
+            res["changed"] = True
+        line, row = self._count_one(r["id"])
+        return {**res, "found": True, "line": line, "head": line["name"], "message": self._count_message(row) if res["changed"] else "",
+                "banner": f'{r["item_code"]}' + (f' = {qty_fmt(row["counted"])}' if res["changed"] else "")}
+
+    @staticmethod
+    def _count_message(r):
+        return tr("ct_saved", item_name(r), qty_fmt(r["counted"]), unit_t(r["unit"]), qty_fmt(r["expected"]))
+
+    @safe
+    def count_set(self, iid, qty):
+        """Save the number typed for an item; an empty box takes it back."""
+        text = str(qty or "").strip()
+        try:
+            value = num(text, tr("ct_counted")) if text else None
+        except ValueError as e:
+            return {"ok": False, "error": str(e), "title": tr("err_number_title")}
+        stocktake.record(int(iid), value)
+        line, r = self._count_one(int(iid))
+        return {"ok": True, "line": line, "message": tr("ct_cleared", item_name(r)) if value is None else self._count_message(r)}
+
+    @safe
+    def count_finish(self, zero_missing=False):
+        n = stocktake.finish(bool(zero_missing))
+        return {"ok": True, "id": n[0], "message": tr("ct_done", *n)}
+
+    @safe
+    def count_cancel(self):
+        stocktake.cancel()
+        return {"ok": True}
+
+    @safe
+    def count_info(self, count_id):
+        """An earlier stocktake with the items that differed."""
+        with db() as con:
+            c = con.execute("SELECT * FROM counts WHERE id=?", (int(count_id),)).fetchone()
+            rows = con.execute("""SELECT i.*,l.expected,l.counted FROM count_lines l JOIN items i ON i.id=l.item_id WHERE l.count_id=?
+                                  ORDER BY i.section COLLATE NOCASE,LENGTH(i.part),i.part,i.name COLLATE NOCASE""", (int(count_id),)).fetchall()
+        if not c:
+            return {"ok": False, "error": tr("ct_err_none")}
+        lines = [{**self._count_line(r, c), "counted": qty_fmt(r["counted"]), "note": ""} for r in rows]
+        return {"ok": True, "title": tr("ct_n", c["id"]), "status": tr("ct_st_" + c["status"]) if c["status"] != "open" else "",
+                "info": " · ".join(filter(None, (self._count_label(c["scope"]), (c["finished_at"] or c["started_at"])[:16], c["note"]))),
+                "n": len(lines), "lines": [x for x in lines if x["sign"]]}
+
     # ------------------------------------------------------------------ storage map
     @safe
     def locations(self):
-        """Storage map: 3 sections x 8 parts (fixed), per-cell counts, low-stock flags and a few item names."""
+        """Storage map: every section with its parts, per-cell counts, low-stock flags and a few item names."""
         with db() as con:
             stats = {(r["section"], r["part"]): r for r in con.execute(
                 "SELECT section,part,COUNT(*) n,SUM(quantity) u,"
@@ -694,23 +973,57 @@ class Api:
             r = stats.get((s, p))
             n, u, low = (r["n"], r["u"] or 0, r["low"] or 0) if r else (0, 0, 0)
             depleted = r["out"] or 0 if r else 0
-            return {"code": make_location(s, p), "n": n, "units": qty_fmt(u), "low": low,
+            return {"code": make_location(s, p), "section": s, "part": p, "n": n, "units": qty_fmt(u), "low": low,
                     "out": depleted, "warning": low - depleted,
                     "names": names.get((s, p), [])[:3]}
 
-        legacy = [dict(cell(s, p), code=make_location(s, p))
-                  for (s, p) in sorted(stats) if s not in SECTIONS or p not in PARTS]
+        legacy = [cell(s, p) for (s, p) in sorted(stats, key=lambda x: (x[0], len(x[1]), x[1])) if not places.exists(s, p)]
         out = []
-        for s in SECTIONS:
-            cells = [cell(s, p) for p in PARTS]
+        for s, parts in LAYOUT.items():
+            cells = [cell(s, p) for p in parts]
             out.append({"section": s, "cells": cells, "n": sum(c["n"] for c in cells),
                         "used": sum(1 for c in cells if c["n"]), "low": sum(c["low"] for c in cells),
-                        "units": qty_fmt(sum(float((stats.get((s, p)) or {"u": 0})["u"] or 0) for p in PARTS))})
+                        "units": qty_fmt(sum(float((stats.get((s, p)) or {"u": 0})["u"] or 0) for p in parts))})
         total_n = sum(x["n"] for x in out)
         return {"ok": True, "sections": out, "legacy": legacy,
-                "total": {"slots": len(SECTIONS) * len(PARTS), "used": sum(x["used"] for x in out),
+                "total": {"slots": sum(len(x["cells"]) for x in out), "used": sum(x["used"] for x in out),
                           "items": total_n, "low": sum(x["low"] for x in out),
                           "max_n": max([c["n"] for x in out for c in x["cells"]] or [0])}}
+
+    @safe
+    def layout_rows(self):
+        """The map as rows to edit."""
+        with db() as con:
+            n = dict(con.execute("SELECT section,COUNT(*) FROM items GROUP BY section").fetchall())
+        return {"ok": True, "rows": [{"old": s, "name": s, "parts": places.parts_text(p), "n": n.get(s, 0), "items": tr("pl_items", n.get(s, 0))}
+                                     for s, p in LAYOUT.items()]}
+
+    @safe
+    def layout_save(self, rows, confirmed=False):
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                p = places.plan(con, rows or [])
+            except ValueError as e:
+                key, name = e.args if len(e.args) == 2 else ("pl_err_none", "")
+                return {"ok": False, "error": tr("pl_err_none" if key == "pl_err_empty" and not name else key, name)}
+            size = len(p["layout"]), sum(len(parts) for _, parts in p["layout"])
+            if p["layout"] == p["old"]:
+                return {"ok": False, "same": True, "error": tr("pl_same")}
+            if not confirmed:
+                lines = [tr("pl_ask", *size)]
+                names = [(a[0] if len(a) == 1 else make_location(*a), b[0] if len(b) == 1 else make_location(*b)) for a, b in p["renamed"].items()]
+                lines += [tr("pl_ask_rename", *x) for x in names[:8]] + (["…"] if len(names) > 8 else [])
+                if p["moved"]:
+                    lines.append(tr("pl_ask_moved", len(p["moved"])))
+                if p["stray"]:
+                    lines.append(tr("pl_ask_stray", sum(p["stray"].values()), ", ".join(list(p["stray"])[:8]) + ("…" if len(p["stray"]) > 8 else "")))
+                return {"ok": False, "needs_confirm": True, "title": tr("pl_ask_title"), "message": "\n\n".join(lines), "danger": bool(p["stray"])}
+            places.apply(con, p["layout"], p["moved"], p["scopes"])
+            history.log(con, "layout", None, ", ".join(s for s, _ in p["layout"])[:120], {"layout": p["old"]},
+                        {"layout": p["layout"], "moved": p["moved"], "scopes": p["scopes"]})
+        places.activate(p["layout"])
+        return {"ok": True, "message": tr("pl_saved", *size), "bootstrap": self.bootstrap()}
 
     # ------------------------------------------------------------------ labels, export, backup
     @safe
@@ -746,8 +1059,76 @@ class Api:
         return {"ok": True, "message": tr("lbl_opened", count, config.LABEL_DIR.name)}
 
     @safe
+    def import_open(self, name=None, data=None):
+        """Read an Excel / CSV file (picked in a native dialog, or sent by the page as base64) and show what is in it."""
+        if data is None:
+            if self._window is None:
+                return {"ok": True, "pick": True}                    # the page shows its own file picker
+            path = self._dialog("open", file_types=(f'{tr("im_files")} (*.xlsx;*.xlsm;*.csv;*.txt;*.tsv)', f'{tr("all_files")} (*.*)'))
+            if not path:
+                return {"ok": True, "cancelled": True}
+            if Path(path).stat().st_size > importer.MAX_BYTES:
+                return {"ok": False, "title": tr("im_title"), "error": tr("im_err_big", importer.MAX_ROWS)}
+            name, raw = Path(path).name, Path(path).read_bytes()
+        else:
+            raw = base64.b64decode(data, validate=True)
+        try:
+            table = importer.read_table(name, raw)
+        except importer.ImportProblem as e:
+            return {"ok": False, "title": tr("im_title"), "error": str(e)}
+        self._import = (f"{time.time_ns()}", table)
+        return self.import_preview(self._import[0])
+
+    def _import_table(self, token):
+        if not self._import or self._import[0] != token:
+            raise ValueError(tr("im_err_gone"))
+        return self._import[1]
+
+    @safe
+    def import_preview(self, token, mapping=None, choices=None):
+        """What would happen to each row with these choices. Nothing is written."""
+        table = self._import_table(token)
+        r = importer.analyse(table, mapping, choices)
+        rows = sorted(r["rows"], key=lambda x: {"error": 0, "duplicate": 1}.get(x["status"], 2 if x["messages"] else 3))[:300]
+        return {"ok": True, "token": token, "name": table["name"], "titles": table["titles"], "mapping": r["mapping"],
+                "fields": [{"value": f, "label": tr(k).split(" (")[0].rstrip(" *")} for f, k in importer.FIELDS.items()],
+                "counts": r["counts"], "total": len(table["rows"]), "need_name": r["need_name"], "unclear": r["unclear"],
+                "places": places.codes(), "messages": sum(bool(x["messages"]) and x["status"] == "new" for x in r["rows"]),
+                "rows": [{"line": x["line"], "status": x["status"], "message": "; ".join(x["messages"]), "name": x["item"]["name"],
+                          "code": x["item"]["barcode"] or "", "place": make_location(x["item"]["section"], x["item"]["part"]),
+                          "qty": f'{qty_fmt(x["item"]["quantity"])} {unit_t(x["item"]["unit"])}', "buy": money(x["item"]["purchase_price"]),
+                          "sell": money(x["item"]["selling_price"])} for x in rows]}
+
+    @safe
+    def import_apply(self, token, mapping=None, choices=None):
+        """The user has seen the preview and pressed Import."""
+        table = self._import_table(token)
+        try:
+            n = importer.apply(table, mapping, choices)
+        except importer.ImportProblem as e:
+            return {"ok": False, "title": tr("im_title"), "error": str(e)}
+        self._import = None
+        return {"ok": True, "count": n, "message": tr("im_done", n)}
+
+    @safe
+    def import_sample(self):
+        """Save a small file with the right titles for the user to fill in."""
+        name = tr("im_sample_file") + (".xlsx" if importer.has_excel() else ".csv")
+        if self._window is None:
+            config.EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+            path = str(config.EXPORT_DIR / name)
+        else:
+            path = self._dialog("save", save_filename=name)
+        if not path:
+            return {"ok": True, "cancelled": True}
+        importer.write_sample(path)
+        return {"ok": True, "message": tr("exp_done", path)}
+
+    @safe
     def export_excel(self):
-        name = f"Warehouse_{datetime.now():%Y%m%d}.xlsx"
+        return self._save_table(f"Warehouse_{datetime.now():%Y%m%d}.xlsx", lambda path, rtl: export_inventory(path, rtl))
+
+    def _save_table(self, name, write):
         if self._window is None:                                 # dev server: no native dialog, use the data folder
             folder = config.EXPORT_DIR
             folder.mkdir(parents=True, exist_ok=True)
@@ -758,10 +1139,44 @@ class Api:
         if not path:
             return {"ok": True, "cancelled": True}
         try:
-            export_inventory(path, current_lang() == "ar")
+            write(path, current_lang() == "ar")
         except ExcelUnavailable:
             return {"ok": False, "error": tr("exp_unavail_msg"), "title": tr("exp_unavail")}
         return {"ok": True, "message": tr("exp_done", path)}
+
+    # ------------------------------------------------------------------ report between two days
+    @staticmethod
+    def _report(first, last):
+        rep = reports.build(first, last)
+        notes = [tr("rep_note_profit")]
+        if rep["old_cost_lines"]:
+            notes.append(tr("rep_note_old", rep["old_cost_lines"]))
+        if rep["free_lines"]:
+            notes.append(tr("rep_note_free", rep["free_lines"], money(rep["total"]["free_cost"])))
+        rep["notes"] = notes + [tr("rep_note_value"), tr("rep_note_deleted")]
+        return rep
+
+    @safe
+    def report(self, first, last, everything=False, limit=500):
+        rep = self._report(first, last)
+        t = rep["total"]
+        rows = [r for r in rep["rows"] if everything or r["moved"]]
+        q, m = ("open_qty", "in_qty", "out_qty", "other_qty", "close_qty"), ("in_value", "revenue", "cost", "profit", "close_value")
+        text = lambda r: {**{k: qty_fmt(r[k]) if r[k] else "" for k in q}, **{k: money(r[k]) if r[k] else "" for k in m}}
+        return {"ok": True, "count": len(rows), "notes": rep["notes"],
+                "kpis": [{"label": tr("rep_in_value"), "value": money(t["in_value"]), "sub": tr("rep_n_in", qty_fmt(t["in_qty"]))},
+                         {"label": tr("rep_revenue"), "value": money(t["revenue"]), "sub": tr("rep_n_out", qty_fmt(t["out_qty"]))},
+                         {"label": tr("rep_profit"), "value": money(t["profit"]), "bad": t["profit"] < 0,
+                          "sub": tr("rep_margin", qty_fmt(round(100 * t["profit"] / t["revenue"], 1))) if t["revenue"] > 0 else ""},
+                         {"label": tr("rep_close_value"), "value": money(t["close_value"]),
+                          "sub": tr("rep_n_stock", qty_fmt(t["close_qty"]), ledger.day_text(rep["to"]))}],
+                "rows": [{"id": r["id"], "code": r["code"], "name": r["name"], "unit": unit_t(r["unit"]), "loss": r["profit"] < 0, **text(r)}
+                         for r in rows[:int(limit)]], "total": text(t)}
+
+    @safe
+    def report_export(self, first, last):
+        rep = self._report(first, last)
+        return self._save_table(f'Report_{rep["from"]}_{rep["to"]}.xlsx', lambda path, rtl: export_report(path, rep, rtl))
 
     @safe
     def backup_all(self):
@@ -828,12 +1243,23 @@ class Api:
                 "message": tr("tx_restore_msg", m.get("created", "?"), m.get("items", 0), m.get("movements", 0),
                               m.get("photos", 0), warn)}
 
+    def _settle(self):
+        """Another warehouse was put in place: what is low in it is not news."""
+        if self._notifier is not None:
+            try:
+                self._notifier.settle()
+            except Exception:                                    # noqa: BLE001 - at worst one notification too many
+                pass
+
     @safe
     def restore_apply(self, path, password=None):
+        if recovery.active():
+            return self._recover(lambda: recovery.restore(path, password))
         try:
             m, safety = transfer.restore_package(path, password)
         except transfer.PackageError as e:
             return self._pkg_error(e)
+        self._settle()
         st = load_settings()
         if st.get("lang") in LANGS:
             set_ui_language(st["lang"])
@@ -855,22 +1281,28 @@ class Api:
 
     @safe
     def sync_off(self):
-        save_settings(sync_dir="", last_sync="")
+        save_settings(sync_dir="", last_sync="", sync_problem=None)
         return {"ok": True, "bootstrap": self.bootstrap()}
 
     @safe
-    def sync_now(self):
+    def sync_now(self, confirmed=False):
         folder = load_settings().get("sync_dir")
         if not folder:
             return {"ok": False, "error": tr("tx_err_sync_missing"), "title": tr("tx_title")}
+        if not confirmed and Path(folder).is_dir():
+            before, now = transfer.previous_copy(folder)[1], transfer.item_count()
+            if transfer.big_drop(before, now):
+                return {"ok": False, "needs_confirm": True, "title": tr("tx_sync_title"), "bootstrap": self.bootstrap(),
+                        "message": tr("sync_drop_ask", before, now) + ("" if now else "\n\n" + tr("sync_drop_new_pc"))}
         try:
             target, m = transfer.sync_to_folder(folder)
         except transfer.PackageError as e:
             return self._pkg_error(e)
         except OSError as e:
             return {"ok": False, "title": tr("tx_title"), "error": tr("tx_err_sync_fail", e)}
-        save_settings(last_sync=datetime.now().strftime("%Y-%m-%d %H:%M"))
-        return {"ok": True, "title": tr("tx_title"), "message": tr("tx_synced", target.name, folder),
+        closing.sync_done()
+        return {"ok": True, "title": tr("tx_title"), "message": tr("tx_synced", target.name, folder)
+                + ("\n" + tr("sync_kept", m["kept"]) if m.get("kept") else ""),
                 "bootstrap": self.bootstrap()}
 
     # ------------------------------------------------------------------ history / undo, restore points, backup health
@@ -894,7 +1326,12 @@ class Api:
             return {"ok": False, "needs_confirm": True, "title": caption,
                     "message": f'#{int(entry_id)} · {entry["label"]}\n{tr("hx_act_" + entry["action"])}\n\n{tr("hx_confirm_reverse", caption)}'}
         label = history.undo(int(entry_id))
-        return {"ok": True, "message": tr("hx_reversed_done", caption, label.removeprefix(history.UNDO_MARK))}
+        extra = {}
+        if entry["action"] == "layout":
+            with db() as con:
+                places.load(con)
+            extra = {"bootstrap": self.bootstrap()}
+        return {"ok": True, **extra, "message": tr("hx_reversed_done", caption, label.removeprefix(history.UNDO_MARK))}
 
     @safe
     def restore_points(self):
@@ -915,9 +1352,54 @@ class Api:
             safety = (transfer.restore_db_file(path) if path.suffix == ".db" else transfer.restore_package(path)[1])
         except transfer.PackageError as e:
             return self._pkg_error(e)
+        self._settle()
         extra = tr("tx_restored_safety", safety.name) if safety else ""
         return {"ok": True, "title": tr("tx_restore_title"), "message": tr("rp_done", path.name, extra),
                 "bootstrap": self.bootstrap()}
+
+    @safe
+    def backup_retry(self):
+        """The button beside the "automatic backup failed" warning."""
+        if not auto_backup(overwrite=True):
+            return {"ok": False, "title": tr("backup_problem_title"), "error": closing.backup_text()}
+        return {"ok": True, "message": tr("backup_retry_ok")}
+
+    # ------------------------------------------------------------------ damaged database (see core/recovery.py)
+    def _recover(self, work):
+        try:
+            items, aside = work()
+        except transfer.PackageError as e:
+            return self._pkg_error(e)
+        self._settle()
+        lang = load_settings().get("lang")
+        if lang in LANGS:
+            set_ui_language(lang)
+        kept = "\n" + tr("rec_kept", f"{config.DB_DIR.name}/{aside.name}") if aside else ""
+        return {"ok": True, "title": tr("rec_done_title"), "message": tr("rec_done", items) + kept,
+                "bootstrap": self.bootstrap()}
+
+    @safe
+    def recovery_points(self):
+        return {"ok": True, "rows": [dict(r, kind_label=tr("rp_" + r["kind"])) for r in recovery.points()]}
+
+    @safe
+    def recovery_restore(self, point_id, confirmed=False):
+        path = recovery.point_path(point_id)
+        if path is None:
+            return {"ok": False, "error": tr("hx_err_gone")}
+        if not confirmed:
+            point = next((r for r in recovery.points() if r["id"] == point_id), None)
+            if point is None:
+                return self._pkg_error("damaged")
+            return {"ok": False, "needs_confirm": True, "title": tr("tx_restore_title"),
+                    "message": tr("rec_confirm", point["when"], point["items"])}
+        return self._recover(lambda: recovery.restore(path))
+
+    @safe
+    def recovery_empty(self, confirmed=False):
+        if not confirmed:
+            return {"ok": False, "needs_confirm": True, "title": tr("rec_empty"), "message": tr("rec_empty_confirm")}
+        return self._recover(lambda: (0, recovery.start_empty()))
 
     # ------------------------------------------------------------------ where the data lives
     @staticmethod
@@ -995,6 +1477,7 @@ class Api:
             config.LOCATION_FILE.write_text(str(new), encoding="utf-8")
         except OSError as e:
             return {"ok": False, "title": tr("loc_move_title"), "error": tr("loc_move_fail", e)}
+        self._moved_to = new
         return {"ok": True, "title": tr("loc_move_title"), "message": tr("loc_moved", new, old), "restart": True}
 
     @safe
@@ -1185,9 +1668,14 @@ class Api:
         st = self._dl
         if not (st and st["finished"] and not st["error"] and st["path"]) or not self._can_install():
             return {"ok": False, "error": tr("upd_dl_fail", "installer not ready")}
-        from personal_warehouse.core.database import auto_backup
-        auto_backup(overwrite=True)                              # data is backed up before anything is replaced
-        updater.launch_installer(st["path"])
+        self._finish()                                           # data is backed up before anything is replaced
+        try:
+            updater.launch_installer(st["path"])
+        except Exception:
+            self._closer = Closer()                              # the app stays open: closing later must save again
+            if self._notifier is not None:
+                self._notifier.pause(False)
+            raise
         threading.Timer(0.8, self._window.destroy).start()       # let this reply reach the page first
         return {"ok": True, "message": tr("upd_installing")}
 
@@ -1197,17 +1685,21 @@ class Api:
             webbrowser.open(url)
         return {"ok": True}
 
+    def _finish(self):
+        """Local backup and cloud copy. Every way out comes through here; only the first call does the work."""
+        if self._notifier is not None:
+            self._notifier.pause()
+        self._closer.run()
+        if self._moved_to:                                       # settings.json was copied before this result existed
+            try:
+                shutil.copy2(config.SETTINGS_PATH, self._moved_to / "settings.json")
+            except OSError:
+                pass
+            self._moved_to = None
+
     @safe
     def quit(self):
-        from personal_warehouse.core.database import auto_backup
-        auto_backup(overwrite=True)
-        folder = load_settings().get("sync_dir")
-        if folder:                                               # keep the online copy current; never block closing
-            try:
-                transfer.sync_to_folder(folder)
-                save_settings(last_sync=datetime.now().strftime("%Y-%m-%d %H:%M"))
-            except Exception:                                    # noqa: BLE001
-                pass
+        self._finish()
         if self._window is not None:
             self._window.destroy()
         return {"ok": True}

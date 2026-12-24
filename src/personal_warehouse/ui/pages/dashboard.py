@@ -6,6 +6,8 @@ import tkinter as tk
 from datetime import date, timedelta
 
 from personal_warehouse.config import SECTIONS
+from personal_warehouse.core import options
+from personal_warehouse.core.closing import backup_text
 from personal_warehouse.core.database import db
 from personal_warehouse.core.formatting import item_name, make_location, money, qty_fmt
 from personal_warehouse.i18n import mv_t, tr
@@ -39,7 +41,7 @@ class DashboardPage:
         for key, glyph, tint, color, title in (
                 ("items", "▤", C["teal_s"], C["teal"], "m_items"),
                 ("units", "▦", C["yellow_s"], C["warn"], "m_units"),
-                ("value", "$", C["violet_s"], C["violet"], "m_value"),
+                ("value", options.CURRENCIES[options.currency()][0][:3], C["violet_s"], C["violet"], "m_value"),
                 ("alerts", "!", C["accent_s"], C["accent"], "m_alerts")):
             kpis.add(self._kpi_card(kpis.frame, key, glyph, tint, color, tr(title)))
 
@@ -258,7 +260,7 @@ class DashboardPage:
                 "SELECT section,COUNT(*) n,COALESCE(SUM(quantity),0) u "
                 "FROM items WHERE is_active=1 GROUP BY section")}
             recent = con.execute("""SELECT m.movement_date,m.movement_type,m.quantity,i.name,i.name_ar
-                FROM movements m JOIN items i ON i.id=m.item_id ORDER BY m.id DESC LIMIT 30""").fetchall()
+                FROM movements m JOIN items i ON i.id=m.item_id ORDER BY m.movement_date DESC,m.id DESC LIMIT 30""").fetchall()
             trend = con.execute("""SELECT substr(movement_date,1,10) d, movement_type t, SUM(quantity) q
                 FROM movements WHERE movement_type IN ('Stock In','Stock Out') AND substr(movement_date,1,10)>=?
                 GROUP BY d,t""", (since14,)).fetchall()
@@ -316,6 +318,9 @@ class DashboardPage:
         names = lambda rs, n=3: ", ".join(item_name(a) for a in rs[:n]) + (" …" if len(rs) > n else "")
         outs = [a for a in alerts if a["quantity"] <= 0]
         lows = [a for a in alerts if a["quantity"] > 0]
+        problem = backup_text()
+        if problem:
+            rows.append(("!", C["accent_s"], C["accent"], problem))
         if outs:
             rows.append(("!", C["accent_s"], C["accent"], tr("ins_out", out_n, names(outs))))
         if lows:

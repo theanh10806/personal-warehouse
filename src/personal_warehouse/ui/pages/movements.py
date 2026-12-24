@@ -5,8 +5,11 @@ from tkinter import ttk
 from tkinter import messagebox
 
 from personal_warehouse.config import MOVE_TYPES
+from personal_warehouse.core import options
 from personal_warehouse.core.database import db
-from personal_warehouse.core.formatting import item_name, make_location, money, num, qty_fmt
+from personal_warehouse.core.formatting import item_name, make_location, money, num, price_text, qty_fmt
+from personal_warehouse.core.search import search
+from personal_warehouse.core import ledger
 from personal_warehouse.core.stock import apply_movement
 from personal_warehouse.i18n import from_label, mv_t, tr, unit_t
 from personal_warehouse.ui.theme import C, fnt, px
@@ -16,7 +19,7 @@ from personal_warehouse.ui.widgets import btn, card, lbl, make_tree
 class MovementsPage:
     def _build_movements(self):
         f = self.movement_tab
-        self._page_head(f, tr("mv_title"), tr("mv_sub"))
+        self._page_head(f, tr("mv_title"), f'{tr("mv_sub")} {tr("sl_tk")} {tr("ct_tk")}')
         form = card(f, padx=16, pady=14)
         form.pack(fill="x")
         self.mov_item, self.mov_type = tk.StringVar(), tk.StringVar(value=mv_t("Stock In"))
@@ -42,6 +45,8 @@ class MovementsPage:
         reason_entry = ttk.Entry(form, textvariable=self.mov_reason, width=10, justify=self.just)
         reason_entry.bind("<Return>", lambda ev: self.save_movement())
         save_btn = btn(form, tr("mv_save"), self.save_movement, "success")
+        self.mov_qty_entry.bind("<KeyRelease>", lambda e: self.show_number(self.mov_qty.get(), "mv_qty"))
+        price_entry.bind("<KeyRelease>", lambda e: self.show_number(self.mov_price.get(), "mv_price", True))
         self._movement_form_widgets = [self.mov_item_cb, tcb, self.mov_qty_entry, price_entry, reason_entry, save_btn]
         self._movement_form_labels = labels
         self._movement_form = form
@@ -95,8 +100,7 @@ class MovementsPage:
     def _filter_items(self, ev):
         if ev.keysym in ("Up", "Down", "Left", "Right", "Tab", "Escape", "Shift_L", "Shift_R"):
             return
-        toks = self.mov_item.get().lower().split()
-        matches = [l for l in self._all_labels if all(t in l.lower() for t in toks)][:200]
+        matches = search(self._all_labels, self.mov_item.get(), lambda label: [label])[:200]
         self.mov_item_cb["values"] = matches
         if ev.keysym == "Return" and matches and self.mov_item.get() not in self.item_choice_map:
             self.mov_item.set(matches[0])
@@ -119,8 +123,8 @@ class MovementsPage:
         self.mov_info.set(tr("mv_info", qty_fmt(r["quantity"]), unit_t(r["unit"]),
                              make_location(r["section"], r["part"]), money(r["purchase_price"]),
                              money(r["selling_price"]), low))
-        self.mov_price.set(f"{r['purchase_price']:.2f}" if t == "Stock In"
-                           else f"{r['selling_price']:.2f}" if t == "Stock Out" else "")
+        self.mov_price.set(price_text(r['purchase_price']) if t == "Stock In"
+                           else price_text(r['selling_price']) if t == "Stock Out" else "")
         if self.mov_only_item.get():
             self.refresh_movements()
 
@@ -142,7 +146,7 @@ class MovementsPage:
         typ = self._mov_type_key()
         try:
             q = num(self.mov_qty.get(), tr("mv_qty"))
-            price = round(num(self.mov_price.get(), tr("mv_price")), 2) if self.mov_price.get().strip() else None
+            price = options.price_round(num(self.mov_price.get(), tr("mv_price"), price=True)) if self.mov_price.get().strip() else None
         except ValueError as e:
             messagebox.showerror(tr("err_number_title"), str(e))
             return
@@ -173,12 +177,12 @@ class MovementsPage:
             sql += " WHERE m.item_id=?"
             args.append(iid)
         with db() as con:
-            rows = con.execute(sql + " ORDER BY m.id DESC LIMIT 500", args).fetchall()
+            rows = con.execute(sql + " ORDER BY m.movement_date DESC,m.id DESC LIMIT 500", args).fetchall()
         for i, r in enumerate(rows):
             arrow = "←" if self.rtl else "→"
             change = f"{qty_fmt(r['qty_before'])} {arrow} {qty_fmt(r['qty_after'])}" if r["qty_after"] is not None else ""
             self.mov_tree.insert("", "end", tags=("odd",) if i % 2 else (), values=(
-                r["movement_date"], r["item_code"], item_name(r), mv_t(r["movement_type"]),
+                ledger.shown(r), r["item_code"], item_name(r), mv_t(r["movement_type"]),
                 qty_fmt(r["quantity"]), change,
                 money(r["unit_price"]) if r["unit_price"] is not None else "",
                 r["reason"] or ""))

@@ -11,7 +11,7 @@ _t("mv_item", "Hàng (gõ để tìm)", "Item (type to search)", "الصنف (ا
 _t("mv_type", "Loại giao dịch", "Movement", "الحركة")
 _t("mv_qty", "Số lượng", "Quantity", "الكمية")
 _t("mv_counted", "SL kiểm đếm", "Counted qty", "الكمية المعدودة")
-_t("mv_price", "Đơn giá (USD)", "Unit price (USD)", "سعر الوحدة (USD)")
+_t("mv_price", "Đơn giá (¤)", "Unit price (¤)", "سعر الوحدة (¤)")
 _t("mv_reason", "Lý do / tham chiếu", "Reason / reference", "السبب / المرجع")
 _t("mv_save", "Lưu giao dịch", "Save movement", "حفظ الحركة")
 _t("mv_pick", "Chọn một mặt hàng.", "Pick an item.", "اختر صنفًا.")

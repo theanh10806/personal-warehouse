@@ -34,6 +34,11 @@ _t("btn_translate", "Dịch → Ả Rập", "Translate → Arabic", "ترجمة 
 _t("err_number_title", "Số không hợp lệ", "Invalid number", "رقم غير صالح")
 _t("num_must", "{0} phải là số.", "{0} must be a number.", "{0} يجب أن يكون رقمًا.")
 _t("num_nonneg", "{0} phải là số không âm.", "{0} must be zero or a positive number.", "{0} يجب أن يكون صفرًا أو موجبًا.")
+# \u2066 … \u2069 keep "15 000" in reading order inside right-to-left text
+_t("num_ambiguous", "{0}: “{1}” có thể là {2} hoặc {3}. Hãy gõ {4} hoặc {5} để app không hiểu nhầm.",
+   "{0}: “{1}” can mean {2} or {3}. Please type {4} or {5} so it cannot be misread.",
+   "{0}: “{1}” قد تعني \u2066{2}\u2069 أو \u2066{3}\u2069. اكتب {4} أو {5} حتى لا يُساء فهمها.")
+_t("num_read_as", "Sẽ lưu là {0}", "Will be saved as {0}", "سيُحفظ كـ \u2066{0}\u2069")
 _t("save_failed", "Lưu thất bại", "Save failed", "فشل الحفظ")
 _t("saved", "Đã lưu: {0}", "Saved: {0}", "تم الحفظ: {0}")
 _t("info_title", "Thông báo", "Notice", "إشعار")

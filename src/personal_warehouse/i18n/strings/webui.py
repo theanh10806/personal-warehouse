@@ -49,14 +49,17 @@ _t("del_done", "Đã xóa {0} mặt hàng. Lấy lại: bấm Hoàn tác (hoặc
 _t("del_pick", "Hãy tick chọn hoặc bấm vào ít nhất một dòng để xóa.", "Tick or click at least one row to delete.",
    "حدد صفًا واحدًا على الأقل للحذف.")
 _t("loc_legacy", "NGOÀI SƠ ĐỒ MỚI", "OUTSIDE THE CURRENT MAP", "خارج الخريطة الحالية")
-_t("loc_legacy_hint", "Các vị trí cũ không còn trong sơ đồ (A–C × 1–8). Mở hàng để chuyển sang vị trí mới.",
-   "Old locations that are not on the map any more (A–C × 1–8). Open the item to move it to a new place.",
-   "مواقع قديمة لم تعد في الخريطة (A–C × 1–8). افتح الصنف لنقله إلى مكان جديد.")
+_t("loc_legacy_hint", "Các vị trí cũ không còn trong sơ đồ. Mở hàng để chuyển sang vị trí mới.",
+   "Old locations that are not on the map any more. Open the item to move it to a new place.",
+   "مواقع قديمة لم تعد في الخريطة. افتح الصنف لنقله إلى مكان جديد.")
 
 _t("entry_hint", "Enter: sang ô kế • Ctrl+Enter: lưu và thêm mặt hàng tiếp • ô có ▾ có gợi ý từ dữ liệu cũ",
    "Enter: next field • Ctrl+Enter: save and add another • fields with ▾ suggest earlier values",
    "Enter: الحقل التالي • Ctrl+Enter: حفظ وإضافة آخر • الحقول ذات ▾ تقترح قيمًا سابقة")
 _t("btn_save_next", "Lưu & thêm tiếp", "Save & add another", "حفظ وإضافة آخر")
+_t("http_old_page", "Trang này thuộc lần chạy app trước. Hãy tải lại trang (F5).",
+   "This page belongs to an earlier run of the app. Please reload it (F5).",
+   "هذه الصفحة تعود لتشغيل سابق للتطبيق. أعد تحميلها (F5).")
 _t("btn_undo", "Hoàn tác", "Undo", "تراجع")
 _t("mv_hint", "Enter trong ô số lượng = lưu ngay.", "Enter in the quantity box saves right away.",
    "Enter في خانة الكمية يحفظ فورًا.")

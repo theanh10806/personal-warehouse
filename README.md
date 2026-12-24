@@ -13,7 +13,10 @@ sáng / tối, tạo tem QR và mã vạch Code 128, quét bằng máy quét USB
 6. **Sang máy mới / sao lưu online**: *Cài đặt → Xuất gói dữ liệu* tạo file `.pwbak` (dữ liệu + ảnh). Trên máy mới cài app, vào *Cài đặt → Khôi phục từ gói…*.
    Hoặc bật *Đồng bộ online* và chọn một thư mục OneDrive / Google Drive / Dropbox: app tự lưu gói vào đó mỗi lần thoát.
 7. **An toàn dữ liệu**: trang *Lịch sử thay đổi* ghi mọi thao tác và cho *Hoàn tác* (kể cả xóa). *Cài đặt → Sao lưu & điểm khôi phục* liệt kê các bản tự sao lưu để quay lại. Quy tắc 3-2-1: bản trên máy (tự động) + bản ngoài máy (Đồng bộ online hoặc Xuất gói, nên đặt mật khẩu) + giữ nhiều bản theo thời gian.
-8. Khi có bản mới, app báo trong lúc mở (tắt được ở **Cài đặt → Cập nhật**). Bấm đồng ý để mở trang tải về,
+8. **Bắt đầu với hàng có sẵn**: *Kho hàng → Nhập từ Excel / CSV* (có file mẫu và xem trước). Đặt khu và ngăn ở *Sơ đồ kho → Sửa khu và ngăn*, chọn tiền tệ ở *Cài đặt*.
+9. **Giao dịch, kiểm kê, báo cáo**: *Nhập / Xuất kho* ghi được ngày cũ và phiếu nhiều món; *Kiểm kê* đếm bằng cách quét lần lượt; *Báo cáo* cho nhập, xuất, tồn và lãi gộp theo khoảng ngày.
+10. **Thông báo Windows** (*Cài đặt*): báo hàng sắp hết, đã hết và sao lưu lỗi khi app đang mở. Bật thêm *Báo cả khi đã đóng app* thì Windows chạy một lần kiểm tra ngắn khi đăng nhập và lúc 9 giờ sáng (cần bản cài đặt `.exe`). Hai nút thử nằm ngay bên dưới.
+11. Khi có bản mới, app báo trong lúc mở (tắt được ở **Cài đặt → Cập nhật**). Bấm đồng ý để mở trang tải về,
    chạy bộ cài mới là xong; cơ sở dữ liệu tự nâng cấp và có bản sao lưu trước khi nâng cấp.
 
 ## Chạy từ mã nguồn
@@ -22,7 +25,7 @@ sáng / tối, tạo tem QR và mã vạch Code 128, quét bằng máy quét USB
 
 Dữ liệu làm việc và sao lưu chính nằm trên máy. Xuất gói `.pwbak` để giữ bản đầy đủ (cơ sở dữ liệu, ảnh, lịch sử), sao chép qua USB hoặc chuyển sang máy khác. Trên máy mới, cài ứng dụng và chọn **Khôi phục từ gói**; thao tác này thay thế dữ liệu sau xác nhận, không hợp nhất hai kho.
 
-Sao lưu cloud là bản bổ sung qua thư mục Google Drive/OneDrive/Dropbox: app ghi gói lúc thoát hoặc khi bấm **Sao lưu ngay**, giữ 7 bản theo ngày và thay bản cùng ngày. Phần mềm cloud tải tệp lên; ứng dụng không xác nhận được việc tải lên đã hoàn tất. Không đặt cơ sở dữ liệu đang làm việc trực tiếp vào thư mục cloud. Bản sao tự động vào thư mục cloud chưa mã hóa; có thể xuất gói có mật khẩu để tự lưu lên cloud.
+Sao lưu cloud là bản bổ sung qua thư mục Google Drive/OneDrive/Dropbox: app ghi gói lúc thoát hoặc khi bấm **Sao lưu ngay**, giữ 7 bản theo ngày và thay bản cùng ngày. Nếu kho trống hoặc hụt nhiều hàng so với bản trước, bản cũ được giữ riêng với tên `MyWarehouse-kept_…`. Phần mềm cloud tải tệp lên; ứng dụng không xác nhận được việc tải lên đã hoàn tất. Không đặt cơ sở dữ liệu đang làm việc trực tiếp vào thư mục cloud. Bản sao tự động vào thư mục cloud chưa mã hóa; có thể xuất gói có mật khẩu để tự lưu lên cloud.
 
 ```bash
 git clone https://github.com/theanh10806/personal-warehouse
@@ -51,7 +54,7 @@ Thư viện tùy chọn: `openpyxl` (xuất Excel), `pillow` (xem ảnh), `qrcod
 ### Mỗi lần ra bản mới
 1. Sửa code, chạy `python -m pytest`.
 2. Tăng `__version__` trong `src/personal_warehouse/__init__.py` (ví dụ `3.1.0`).
-3. Thêm mục `## [3.1.0] - ngày` vào `CHANGELOG.md` (nội dung này thành ghi chú phát hành, hiện trong hộp thoại cập nhật).
+3. Thêm mục `## [3.1.0] - ngày` vào `CHANGELOG.md` (thành ghi chú phát hành, trừ khi có `packaging/release-notes/x.y.z.md` viết riêng cho người dùng).
 4. Commit, rồi:
    ```bash
    git tag v3.1.0
@@ -83,22 +86,36 @@ src/personal_warehouse/
   core/                logic nghiệp vụ, không có giao diện
     database.py        kết nối SQLite, tạo bảng, nâng cấp CSDL, sao lưu
     stock.py           nhập/xuất/điều chỉnh tồn kho, tìm hàng từ mã quét
+    ledger.py          thứ tự giao dịch theo ngày, tính lại số trước/sau khi ghi ngày cũ
+    options.py         tùy chọn đi theo kho (tiền tệ, sơ đồ), lưu trong bảng meta
+    places.py          khu và ngăn: đọc, kiểm tra, đổi tên, mã vị trí
+    importer.py        nhập từ Excel / CSV: đọc file, xem trước, ghi
+    reports.py         báo cáo nhập, xuất, tồn, lãi gộp theo khoảng ngày
+    stocktake.py       kiểm kê: phiên đếm, số đếm, tạo điều chỉnh
     formatting.py      định dạng tiền/số, mã vị trí, tên hiển thị
     barcode.py         mã vạch Code 128
     labels.py          trang in tem QR / mã vạch (HTML)
     scanning.py        đọc mã từ ảnh/camera (OpenCV, pyzbar)
     exporter.py        xuất Excel / CSV
     history.py         nhật ký thay đổi + hoàn tác, thùng rác ảnh
+    recovery.py        mở app khi file dữ liệu hỏng: giữ file cũ, chọn bản khôi phục
+    search.py          tìm kiếm không phân biệt hoa thường và dấu tiếng Việt
     transfer.py        gói .pwbak: xuất / khôi phục / đồng bộ thư mục online
     translator.py      dịch tên hàng sang tiếng Ả Rập (online)
+    notices.py         thông báo Windows nói gì và khi nào (không có mã Windows)
+
+  win_notify.py        hiện một thông báo trên Windows (.NET Windows Forms có sẵn với pywebview)
+  closed_check.py      kiểm tra tồn kho khi đã đóng app (`--check`) và mục đăng ký trong Windows
 
   i18n/                ngôn ngữ (vi / en / ar)
     core.py            bảng dịch, ngôn ngữ hiện tại, tr()
     strings/           mỗi tính năng một file: common, dashboard, inventory, item_form,
-                       movements, locations, scan, labels, export, settings
+                       movements, slips, locations, places, scan, stocktake, reports, importing,
+                       labels, export, settings, …
 
   ui/                  giao diện Tkinter
     app.py             cửa sổ chính, ghép các trang lại với nhau
+    recovery.py        cửa sổ chọn bản khôi phục khi file dữ liệu hỏng
     theme.py           bảng màu sáng/tối, font
     widgets.py         card, label, button, bảng, bộ chuyển trang
     dialogs.py         hộp thoại (chọn kiểu tem)

@@ -7,10 +7,12 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from personal_warehouse.core.database import auto_backup
+from personal_warehouse.core import options
+from personal_warehouse.core.closing import Closer, backup_text, problem_text
+from personal_warehouse.core.formatting import num, read_back
 from personal_warehouse.i18n import LANGS, current_lang, tr
 from personal_warehouse.i18n import set_language as set_ui_language
-from personal_warehouse.settings import save_settings
+from personal_warehouse.settings import load_settings, save_settings
 from personal_warehouse.ui.features.data_tools import DataToolsFeature
 from personal_warehouse.ui.features.labels import LabelsFeature
 from personal_warehouse.ui.features.updates import UpdatesFeature
@@ -42,6 +44,9 @@ class WarehouseApp(DashboardPage, InventoryPage, ItemFormPage, MovementsPage, Lo
         self.bind("<Configure>", self._on_window_configure, add="+")
         self._setup()
         self._set_brand_images()
+        problem = backup_text() or problem_text(load_settings())     # local backup first, then the cloud copy
+        if problem:
+            self.after(800, lambda: self.status(problem, 20000))
         self.after(3000, self._auto_update_check)       # once per start, not on every UI rebuild
 
     def _fit_window(self):
@@ -412,6 +417,14 @@ class WarehouseApp(DashboardPage, InventoryPage, ItemFormPage, MovementsPage, Lo
             self.after_cancel(self._status_job)
         self._status_job = self.after(ms, lambda: self.status_var.set(""))
 
+    def show_number(self, text, field, price=False):
+        """While typing a number: say in the status bar how it will be saved."""
+        try:
+            value = num(text, tr(field), price=price)
+            self.status(f"{tr(field)}: {tr('num_read_as', read_back(options.price_round(value) if price else value))}" if text.strip() else "")
+        except ValueError as e:
+            self.status(str(e))
+
     def _page_head(self, parent, title, sub=""):
         """Title block on the start side, ``box.actions`` frame on the end side. When the page is too narrow
         the actions drop below the title instead of being cut off."""
@@ -466,5 +479,6 @@ class WarehouseApp(DashboardPage, InventoryPage, ItemFormPage, MovementsPage, Lo
         self.refresh_locations()
 
     def on_close(self):
-        auto_backup(overwrite=True)
+        self.withdraw()                                      # gone at once, even if the cloud folder is slow
+        Closer().run()
         self.destroy()

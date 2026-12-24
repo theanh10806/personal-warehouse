@@ -4,6 +4,32 @@
 được dùng làm ghi chú phát hành trên GitHub (và hiển thị trong hộp thoại cập nhật của app).
 
 
+## [3.9.0] - 2026-12-24
+### Added
+- **Chọn tiền tệ** (*Cài đặt*): 12 loại tiền; VND không có số lẻ. Chỉ đổi cách hiện, không quy đổi các giá đã lưu. Kho có sẵn vẫn hiện USD cho tới khi bạn đổi.
+- **Nhập từ Excel hoặc CSV** (*Kho hàng*): tải file mẫu, ghép cột, xem trước từng dòng với lỗi và dòng trùng. Chưa ghi gì cho tới khi bấm thêm, và hoàn tác được cả lần nhập. Đọc được CSV dùng dấu `;` và các bảng mã tiếng Việt thường gặp.
+- **Ngày giao dịch**: nhập/xuất ghi được cho ngày cũ, từ lần đếm hoặc ghi tồn đầu gần nhất của món đó. Số trước/sau của các giao dịch sau được tính lại; app từ chối nếu tồn của một ngày nào đó sẽ dưới 0.
+- **Phiếu nhiều món**: một phiếu nhập hoặc xuất nhiều dòng, lưu cùng lúc hoặc không lưu gì, hoàn tác cả phiếu.
+- **Trang Báo cáo**: nhập, xuất, tồn, tiền bán, giá vốn và lãi gộp theo khoảng ngày, xuất ra Excel. Giá vốn là giá nhập của món hàng lúc lưu phiếu xuất; lần xuất từ bản cũ dùng giá nhập hiện tại; lần xuất không có giá bán không tính vào lãi gộp.
+- **Trang Kiểm kê**: chọn cả kho hoặc một khu, quét hoặc gõ mã, nhập số đếm được hay cộng 1 mỗi lần quét. Đếm dở vẫn giữ khi tắt app. Chỉ khi bấm hoàn tất app mới tạo điều chỉnh, và hoàn tác được cả lần kiểm kê.
+- **Khu và ngăn tự đặt** (*Sơ đồ kho → Sửa khu và ngăn*): tối đa 40 khu, mỗi khu 200 ngăn. Đổi tên thì hàng đi theo; bỏ một ngăn đang có hàng thì hàng vẫn còn, nằm ở phần ngoài sơ đồ. Kho có sẵn vẫn là A, B, C với ngăn 1 đến 8 cho tới khi bạn đổi.
+- **Thông báo Windows** (*Cài đặt*): báo khi một món vừa sắp hết hoặc vừa hết và khi sao lưu lỗi, lúc app đang mở, kể cả khi thu nhỏ. Nhiều món gộp vào một thông báo; mỗi món chỉ báo một lần cho tới khi có hàng lại. Bấm vào thông báo thì mở danh sách sắp hết. Không hiện giá. Có nút thử.
+- **Báo cả khi đã đóng app** (*Cài đặt*, mặc định tắt): Windows chạy một lần kiểm tra ngắn khi đăng nhập và lúc 9 giờ sáng, chỉ đọc dữ liệu. Báo nhiều nhất một lần mỗi ngày; danh sách không có gì mới thì 3 ngày sau mới nhắc lại. Không cần quyền admin; tắt công tắc hoặc gỡ app thì mục đăng ký được xóa. Bản Microsoft Store chưa có phần này.
+### Changed
+- Cơ sở dữ liệu nâng lên phiên bản 5, có bản sao lưu trước khi nâng. Gói `.pwbak` và điểm khôi phục cũ vẫn dùng được; ngược lại, bản 3.8.2 không mở được dữ liệu đã nâng.
+- Sắp xếp theo vị trí theo thứ tự số: A2 đứng trước A10.
+- Giao diện Tkinter cũ dùng đúng tiền tệ và sơ đồ đã chọn; nhập file, phiếu nhiều món, báo cáo, kiểm kê và sửa sơ đồ chỉ có trong cửa sổ chính.
+### Fixed
+- **Giá gõ `15.000` không còn bị lưu thành 15.** Giá có một dấu chấm hoặc phẩy theo sau là đúng ba chữ số được hiểu là hàng nghìn; `1.500.000` và `12.500,50` cũng nhận được. Riêng số lượng, `1.500` có thể là 1500 cái hoặc 1,5 kg nên app hỏi lại thay vì tự đoán. Dưới mỗi ô số có dòng "Sẽ lưu là …". Các giá đã lưu sai trước đây không tự đổi, hãy kiểm tra lại.
+- Mở form sửa hàng có giá từ 1.000.000 trở lên rồi lưu không còn làm tròn mất số cuối.
+- **Đóng cửa sổ bằng nút X nay lưu bản sao lên thư mục cloud** như README ghi (trước đây chỉ lưu trên máy). App chờ tối đa 20 giây; nếu không lưu được thì vẫn đóng và báo ở lần mở sau. Kho đang trống không ghi đè bản đã lưu trong ngày.
+- **Sao lưu tự động trên máy bị lỗi nay có cảnh báo** ở Tổng quan, kèm lý do (ổ đầy, không có quyền ghi…), ngày của bản tốt gần nhất và nút *Thử sao lưu lại*. Trước đây lỗi này không hiện ở đâu.
+- **Bản cloud tốt không còn bị thay bằng bản trống hoặc hụt nhiều hàng.** Khi kho trống, hoặc mất từ 5 mặt hàng và còn không quá một nửa so với bản cloud gần nhất, *Sao lưu ngay* hỏi trước. Bản cũ được giữ riêng với tên `MyWarehouse-kept_…` và không bị xóa theo vòng 7 ngày. Lúc đóng app không hỏi được: kho trống thì không ghi, kho hụt nhiều thì lưu cả hai bản và báo ở lần mở sau.
+- **File dữ liệu bị hỏng hoặc biến mất không còn làm app không mở được.** App hiện màn hình chọn bản sao lưu (trên máy, thư mục cloud hoặc gói `.pwbak`) và hỏi xác nhận trước khi khôi phục. File hỏng được giữ nguyên trong `Database/damaged_…`.
+- **Tìm kiếm tiếng Việt**: `đèn`, `Đèn`, `ĐÈN` cho cùng kết quả; gõ không dấu `den` cũng tìm được; `hoà` và `hòa` như nhau. Gõ `%` hoặc `_` chỉ tìm đúng ký tự đó thay vì ra mọi mặt hàng.
+### Security
+- **Chế độ `--browser`**: trang web khác mở trong cùng trình duyệt không còn gọi được vào kho. Mỗi lần chạy có một mã ngẫu nhiên riêng, kèm kiểm tra địa chỉ gửi đến, và trang không cho nhúng vào khung của trang khác.
+
 ## [3.8.2] - 2026-11-23
 ### Fixed
 - **Cập nhật trong app bị thất bại âm thầm ở 3.8.1**: bộ cài 3.8.1 dùng sai hằng số `{userprofile}` nên báo lỗi và dừng, app thoát rồi mở lại vẫn thấy bản cũ. Đã sửa; lỗi khi kiểm tra phiên bản không bao giờ chặn việc cài đặt nữa. Bộ cài cũng ghi log (`Setup Log ….txt` trong `%TEMP%`) để dễ tìm lỗi. Nếu bạn đã tải bộ cài 3.8.1, hãy dùng bộ cài 3.8.2.

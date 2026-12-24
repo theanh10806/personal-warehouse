@@ -113,6 +113,70 @@ _t("tx_err_damaged", "File bị hỏng hoặc tải chưa xong. Dữ liệu hi�
 _t("tx_err_too_new", "Gói này tạo bởi phiên bản app mới hơn. Hãy cập nhật app rồi thử lại.",
    "This package was made by a newer version of the app. Update the app and try again.",
    "أُنشئت هذه الحزمة بإصدار أحدث من التطبيق. حدّث التطبيق وحاول مجددًا.")
+_t("sync_problem", "Lần đóng app lúc {0} chưa lưu được bản sao lên thư mục cloud: {1}",
+   "The app closed at {0} without saving a copy to the cloud folder: {1}",
+   "أُغلق التطبيق في {0} دون حفظ نسخة في مجلد السحابة: {1}")
+_t("sync_why_missing", "không thấy thư mục đó (ổ đĩa hoặc app cloud chưa sẵn sàng?).",
+   "the folder was not found (is the drive / cloud app ready?).", "لم يُعثر على المجلد.")
+_t("sync_why_unfinished", "thư mục phản hồi quá chậm hoặc máy tắt giữa chừng.",
+   "the folder was too slow, or the computer went off half way.", "كان المجلد بطيئًا جدًا أو انطفأ الجهاز.")
+_t("sync_why_empty", "kho đang trống nên app giữ lại bản đã lưu trước đó trong ngày.",
+   "the warehouse was empty, so the copy saved earlier that day was kept.",
+   "كان المخزن فارغًا، لذلك أُبقيت النسخة المحفوظة سابقًا في اليوم نفسه.")
+_t("sync_dropped", "Lần đóng app lúc {0}, kho chỉ còn {1} mặt hàng trong khi bản cloud trước đó có {2}. App đã lưu bản mới và giữ riêng bản cũ với tên {3}.",
+   "When the app closed at {0} only {1} item(s) were left, while the last cloud copy had {2}. The new copy was saved and the old one is kept as {3}.",
+   "عند إغلاق التطبيق في {0} لم يبقَ سوى {1} صنف، بينما كانت آخر نسخة سحابية تحوي {2}. حُفظت النسخة الجديدة وأُبقيت القديمة باسم {3}.")
+_t("sync_drop_ask", "Bản cloud gần nhất có {0} mặt hàng, kho hiện chỉ có {1}. Lưu bản mới? Bản cũ được giữ riêng, không bị ghi đè.",
+   "The last cloud copy has {0} item(s), the warehouse now has {1}. Save a new copy? The old one is kept separately, not overwritten.",
+   "تحوي آخر نسخة سحابية {0} صنف، والمخزن الآن فيه {1}. هل تريد حفظ نسخة جديدة؟ تُحفظ القديمة منفصلة ولا تُستبدل.")
+_t("sync_drop_new_pc", "Nếu đây là máy mới, hãy bấm Hủy rồi chọn Khôi phục để lấy dữ liệu từ bản cũ trước.",
+   "If this is a new computer, press Cancel and choose Restore to bring back the data from the old copy first.",
+   "إذا كان هذا جهازًا جديدًا فاضغط إلغاء ثم اختر الاستعادة لجلب البيانات من النسخة القديمة أولًا.")
+_t("sync_drop_ok", "Lưu bản mới", "Save new copy", "حفظ نسخة جديدة")
+_t("sync_kept", "Bản cũ được giữ với tên {0}", "The old copy is kept as {0}", "حُفظت النسخة القديمة باسم {0}")
+_t("backup_problem_title", "Sao lưu tự động trên máy đang lỗi", "The automatic backup on this computer is failing", "النسخ الاحتياطي التلقائي على هذا الجهاز متعطل")
+_t("backup_problem", "Lần thử lúc {0} không thành công: {1}", "The try at {0} did not work: {1}", "لم تنجح المحاولة في {0}: {1}")
+_t("backup_why_full", "ổ đĩa đã đầy.", "the disk is full.", "القرص ممتلئ.")
+_t("backup_why_denied", "app không được phép ghi vào thư mục Backup.", "the app may not write to the Backup folder.", "لا يُسمح للتطبيق بالكتابة في مجلد Backup.")
+_t("backup_why_check", "bản vừa chép không đọc lại được, file dữ liệu có thể đã hỏng.",
+   "the new copy could not be read back; the data file may be damaged.", "تعذرت قراءة النسخة الجديدة؛ قد يكون ملف البيانات تالفًا.")
+_t("backup_why_other", "{0}.", "{0}.", "{0}.")
+_t("backup_last_good", "Bản tốt gần nhất: {0}.", "Last good backup: {0}.", "آخر نسخة سليمة: {0}.")
+_t("backup_none_good", "Chưa có bản sao lưu nào trên máy.", "There is no backup on this computer yet.", "لا توجد أي نسخة على هذا الجهاز بعد.")
+_t("backup_retry", "Thử sao lưu lại", "Try again", "إعادة المحاولة")
+_t("backup_retry_ok", "Đã sao lưu trên máy.", "Backed up on this computer.", "تم النسخ على هذا الجهاز.")
+_t("rec_title", "Không mở được dữ liệu kho", "The warehouse data cannot be opened", "تعذر فتح بيانات المخزن")
+_t("rec_damaged", "File dữ liệu bị hỏng. Chọn một bản sao lưu để tiếp tục.", "The data file is damaged. Choose a backup to continue.",
+   "ملف البيانات تالف. اختر نسخة احتياطية للمتابعة.")
+_t("rec_missing", "Không thấy file dữ liệu dù máy vẫn còn bản sao lưu. Chọn một bản để tiếp tục.",
+   "The data file is gone, but backups are still here. Choose one to continue.", "ملف البيانات غير موجود لكن النسخ الاحتياطية ما زالت هنا. اختر واحدة للمتابعة.")
+_t("rec_calm", "App chưa thay đổi hay xóa gì.", "Nothing has been changed or deleted.", "لم يتغير أي شيء ولم يُحذف.")
+_t("rec_calm_sub", "Khi khôi phục, file hỏng được chuyển sang thư mục riêng trong Database, để sau này còn thử cứu được.",
+   "When you restore, the damaged file moves to its own folder inside Database, so it can still be examined later.",
+   "عند الاستعادة يُنقل الملف التالف إلى مجلد خاص داخل Database ليمكن فحصه لاحقًا.")
+_t("rec_points", "Các bản có thể khôi phục", "Copies you can restore", "النسخ الممكن استعادتها")
+_t("rec_points_sub", "Mới nhất ở trên. Bản không đọc được đã bị loại khỏi danh sách.", "Newest first. Copies that cannot be read are left out.",
+   "الأحدث أولًا. استُبعدت النسخ التي لا يمكن قراءتها.")
+_t("rec_points_none", "Không tìm thấy bản nào đọc được trên máy hay trong thư mục cloud.", "No readable copy was found on this computer or in the cloud folder.",
+   "لم يُعثر على نسخة مقروءة على هذا الجهاز أو في مجلد السحابة.")
+_t("rec_other", "Cách khác", "Other ways", "طرق أخرى")
+_t("rec_other_sub", "Dùng gói .pwbak trên USB hoặc nơi khác, xem thư mục dữ liệu, hoặc làm lại từ đầu.",
+   "Use a .pwbak package from a USB stick or elsewhere, look at the data folder, or start over.",
+   "استخدم حزمة ‎.pwbak‎ من USB أو مكان آخر، أو افتح مجلد البيانات، أو ابدأ من جديد.")
+_t("rec_file", "Chọn gói .pwbak…", "Choose a .pwbak package…", "اختيار حزمة ‎.pwbak‎…")
+_t("rec_folder", "Mở thư mục dữ liệu", "Open the data folder", "فتح مجلد البيانات")
+_t("rec_empty", "Bắt đầu kho trống", "Start with an empty warehouse", "البدء بمخزن فارغ")
+_t("rec_quit", "Đóng app", "Close the app", "إغلاق التطبيق")
+_t("rec_confirm", "Kho sẽ trở về lúc {0} với {1} mặt hàng. Những gì thay đổi sau lúc đó không có trong bản này.\n\nFile đang hỏng không bị xóa.",
+   "The warehouse goes back to {0} with {1} item(s). Later changes are not in this copy.\n\nThe damaged file is not deleted.",
+   "سيعود المخزن إلى {0} مع {1} صنف. التغييرات اللاحقة ليست في هذه النسخة.\n\nلن يُحذف الملف التالف.")
+_t("rec_empty_confirm", "Mở app với kho không có mặt hàng nào? File hỏng và mọi bản sao lưu vẫn được giữ.",
+   "Open the app with no items? The damaged file and every backup are kept.", "هل تريد فتح التطبيق دون أصناف؟ يُحتفظ بالملف التالف وبكل النسخ.")
+_t("rec_done_title", "App đã mở lại được", "The app is open again", "عاد التطبيق للعمل")
+_t("rec_done", "Kho hiện có {0} mặt hàng.", "The warehouse now has {0} item(s).", "في المخزن الآن {0} صنف.")
+_t("rec_kept", "File hỏng được giữ trong thư mục {0}", "The damaged file is kept in {0}", "الملف التالف محفوظ في {0}")
+_t("rp_cloud", "Bản cloud", "Cloud copy", "نسخة سحابية")
+_t("sync_why_fail", "{0}", "{0}", "{0}")
 _t("tx_err_sync_missing", "Thư mục đồng bộ không tồn tại (ổ đĩa/Drive chưa sẵn sàng?).",
    "The sync folder does not exist (is the drive / cloud app ready?).", "مجلد المزامنة غير موجود.")
 _t("tx_err_sync_fail", "Không ghi được vào thư mục đồng bộ: {0}", "Could not write to the sync folder: {0}",
@@ -288,3 +352,26 @@ _t("dn_none", "Thông tin nhận ủng hộ sẽ được cập nhật sớm. B�
    "Donation details will be added soon. You can still help by sharing the app and sending feedback.",
    "ستُضاف بيانات الدعم قريبًا. يمكنك المساعدة بمشاركة التطبيق وإرسال الملاحظات.")
 _t("dn_copy", "Sao chép", "Copy", "نسخ")
+_t("cur_title", "Tiền tệ", "Currency", "العملة")
+_t("cur_hint", "Đổi tiền tệ chỉ đổi cách hiện số tiền. Các con số đã lưu giữ nguyên, app không quy đổi theo tỷ giá.",
+   "Changing the currency only changes how amounts are shown. Saved numbers stay the same; nothing is converted.",
+   "تغيير العملة يغيّر طريقة عرض المبالغ فقط. تبقى الأرقام المحفوظة كما هي دون تحويل.")
+_t("cur_ask", "Đổi từ {0} sang {1}? Kho có {2} món đã ghi giá. Các con số giữ nguyên, app chỉ đổi ký hiệu tiền, không quy đổi theo tỷ giá.",
+   "Change from {0} to {1}? {2} items have a price. The numbers stay the same: only the currency sign changes, nothing is converted.",
+   "التغيير من {0} إلى {1}؟ يوجد {2} صنف له سعر. تبقى الأرقام كما هي: تتغير علامة العملة فقط دون تحويل.")
+_t("cur_ask_cents", "{0} món có giá lẻ: app sẽ hiện số làm tròn, giá đã lưu không đổi.",
+   "{0} items have decimals in their price: they will be shown rounded, the saved price does not change.",
+   "{0} صنف له سعر بكسور: سيظهر مقرّبًا ولا يتغير السعر المحفوظ.")
+_t("cur_set", "Đã chuyển sang {0}.", "Now using {0}.", "تم التحويل إلى {0}.")
+_t("cur_VND", "VND, đồng Việt Nam (₫)", "VND, Vietnamese dong (₫)", "VND، دونغ فيتنامي (₫)")
+_t("cur_USD", "USD, đô la Mỹ ($)", "USD, US dollar ($)", "USD، دولار أمريكي ($)")
+_t("cur_EUR", "EUR, euro (€)", "EUR, euro (€)", "EUR، يورو (€)")
+_t("cur_GBP", "GBP, bảng Anh (£)", "GBP, pound sterling (£)", "GBP، جنيه إسترليني (£)")
+_t("cur_JPY", "JPY, yên Nhật (¥)", "JPY, Japanese yen (¥)", "JPY، ين ياباني (¥)")
+_t("cur_CNY", "CNY, nhân dân tệ (CN¥)", "CNY, Chinese yuan (CN¥)", "CNY، يوان صيني (CN¥)")
+_t("cur_KRW", "KRW, won Hàn Quốc (₩)", "KRW, South Korean won (₩)", "KRW، وون كوري (₩)")
+_t("cur_THB", "THB, baht Thái (฿)", "THB, Thai baht (฿)", "THB، بات تايلندي (฿)")
+_t("cur_SGD", "SGD, đô la Singapore (S$)", "SGD, Singapore dollar (S$)", "SGD، دولار سنغافوري (S$)")
+_t("cur_SAR", "SAR, riyal Ả Rập Xê Út", "SAR, Saudi riyal", "SAR، ريال سعودي")
+_t("cur_AED", "AED, dirham UAE", "AED, UAE dirham", "AED، درهم إماراتي")
+_t("cur_EGP", "EGP, bảng Ai Cập", "EGP, Egyptian pound", "EGP، جنيه مصري")

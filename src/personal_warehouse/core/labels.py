@@ -64,7 +64,7 @@ def build_label_html(items, o):
         sub = " • ".join(x for x in (r["category"], r["engine_application"]) if x)
         if sub:
             parts.append(f'<div class="sub">{e(sub)}</div>')
-        parts.append(f'<div>{e(tr("lbl_loc"))} <b>{make_location(r["section"], r["part"])}</b>'
+        parts.append(f'<div>{e(tr("lbl_loc"))} <b>{e(make_location(r["section"], r["part"]))}</b>'
                      f' • {e(cond_t(r["condition"]))}</div>')
         text_html = f'<div class="t" dir="auto">{"".join(parts)}</div>'
         img = ""

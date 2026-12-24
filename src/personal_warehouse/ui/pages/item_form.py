@@ -11,9 +11,11 @@ from tkinter import filedialog
 from tkinter import messagebox
 
 from personal_warehouse import config
-from personal_warehouse.config import CONDITIONS, PARTS, SECTIONS, UNITS
+from personal_warehouse.config import CONDITIONS, LAYOUT, PARTS, SECTIONS, UNITS
+from personal_warehouse.core import options
 from personal_warehouse.core.database import db, record_movement
-from personal_warehouse.core.formatting import make_location, num, photo_file, qty_fmt
+from personal_warehouse.core.formatting import form_number, make_location, num, photo_file
+from personal_warehouse.core.places import exists
 from personal_warehouse.core.translator import translate_online
 from personal_warehouse.i18n import cond_t, current_lang, from_label, tr, unit_t
 from personal_warehouse.ui.imaging import Image, ImageTk
@@ -65,6 +67,9 @@ class ItemFormPage:
                 w.bind("<<ComboboxSelected>>", lambda e: self._update_loc_preview())
                 w.pack(fill="x", pady=(3, 0))
             self.fields[key] = w
+            if key in ("quantity", "min_stock", "purchase_price", "selling_price"):
+                w.bind("<KeyRelease>", lambda e, w=w, label=label, price=key.endswith("_price"):
+                       self.show_number(w.get(), label, price))
         form.columnconfigure(0, weight=1, uniform="item_fields")
         form.columnconfigure(1, weight=1, uniform="item_fields")
 
@@ -171,7 +176,8 @@ class ItemFormPage:
         self.photo_new = self.photo_current = None
         self.photo_remove = False
         self.form_title.set(tr("form_new"))
-        defaults = {"section": "A", "part": "1", "condition": "New", "unit": "pcs",
+        first = SECTIONS[0]
+        defaults = {"section": first, "part": LAYOUT[first][0], "condition": "New", "unit": "pcs",
                     "quantity": "0", "min_stock": "0"}
         for k in self.fields:
             self._set(k, defaults.get(k, ""))
@@ -193,7 +199,7 @@ class ItemFormPage:
         self.selected_id = iid
         self.form_title.set(tr("form_edit", r["item_code"]))
         for k in self.fields:
-            self._set(k, qty_fmt(r[k]) if k in ("quantity", "min_stock") else r[k])
+            self._set(k, form_number(r[k]) if k in ("quantity", "min_stock", "purchase_price", "selling_price") else r[k])
         self.fields["quantity"].configure(state="disabled")
         self.photo_current = r["photo_path"]
         self._update_loc_preview()
@@ -252,8 +258,12 @@ class ItemFormPage:
             messagebox.showerror(tr("err_name_title"), tr("err_name"))
             return
         try:
-            buy = round(num(v["purchase_price"], tr("f_buy")), 2)
-            sell = round(num(v["selling_price"], tr("f_sell")), 2)
+            old = None
+            if self.selected_id:
+                with db() as con:
+                    old = con.execute("SELECT purchase_price,selling_price FROM items WHERE id=?", (self.selected_id,)).fetchone()
+            buy = options.price_round(num(v["purchase_price"], tr("f_buy"), price=True), old and old["purchase_price"])
+            sell = options.price_round(num(v["selling_price"], tr("f_sell"), price=True), old and old["selling_price"])
             minq = num(v["min_stock"], tr("f_min"))
             qty = None if self.selected_id else num(v["quantity"], tr("f_qty"))
         except ValueError as e:
@@ -269,6 +279,11 @@ class ItemFormPage:
             if clash:
                 messagebox.showerror(tr("save_failed"), tr("barcode_dup", barcode, clash["item_code"]))
                 return
+        with db() as con:                                        # an item may keep a place that left the map
+            now = con.execute("SELECT section,part FROM items WHERE id=?", (self.selected_id or 0,)).fetchone()
+        if not exists(v["section"], v["part"]) and (now is None or tuple(now) != (v["section"], v["part"])):
+            messagebox.showerror(tr("save_failed"), tr("pl_err_place", make_location(v["section"], v["part"])))
+            return
         if not self.selected_id:
             with db() as con:
                 dup = con.execute("SELECT item_code FROM items WHERE is_active=1 AND name=? COLLATE NOCASE "

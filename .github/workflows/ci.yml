@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -e ".[dev,excel]"
+      - run: python -m pip install -e ".[dev,excel,secure,qr]"
       - run: python -m pytest -q
       - uses: actions/setup-node@v4
         with:

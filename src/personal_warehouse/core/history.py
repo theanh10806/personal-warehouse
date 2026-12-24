@@ -12,10 +12,13 @@ from datetime import datetime
 import json
 import os
 import shutil
+import sqlite3
 import time
 
 from personal_warehouse import config
+from personal_warehouse.core import ledger, options, places
 from personal_warehouse.core.database import db, record_movement
+from personal_warehouse.core.formatting import qty_fmt
 from personal_warehouse.i18n import mv_t, tr
 
 UNDO_MARK = "↩ "
@@ -38,6 +41,8 @@ def _state(d):
 
 
 def log(con, action, item_id, label, before=None, after=None):
+    if action == "create":
+        options.fix_currency(con)
     return con.execute("INSERT INTO history(ts,action,item_id,label,before,after) VALUES(?,?,?,?,?,?)",
                 (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, item_id, label,
                  None if before is None else json.dumps(before, ensure_ascii=False),
@@ -72,11 +77,21 @@ def recent(limit=300, item_id=None):
         if r["action"] == "update" and a and b:
             detail = _changes(b, a)
         elif r["action"] == "movement" and a:
-            detail = f'{mv_t(a.get("type"))}: {a.get("qty_before"):g} → {a.get("qty_after"):g}'
+            detail = f'{mv_t(a.get("type"))}: {qty_fmt(a.get("qty_before"))} → {qty_fmt(a.get("qty_after"))}'
+        elif r["action"] == "slip" and a:
+            detail = tr("hx_slip_detail", mv_t(a["type"]), len(a["lines"]))
+        elif r["action"] == "layout" and a:
+            detail = tr("hx_layout_detail", len(a["layout"]), sum(len(p) for _, p in a["layout"]))
+        elif r["action"] == "count" and a:
+            detail = tr("hx_count_detail", len(a["lines"]))
+        elif r["action"] in ("import", "import_undo"):
+            detail = tr("hx_import_detail", len((a or b)["items"]))
         elif r["action"] == "delete" and b:
             detail = tr("hx_delete_detail", len(b.get("movements", [])))
         else:
             detail = ""
+        if a and a.get("date"):
+            detail += f' · {tr("h_date")} {ledger.day_text(a["date"])}'
         metadata = a or b or {}
         depth = metadata.get("_undo_depth", 1 if (r["label"] or "").startswith(UNDO_MARK) else 0)
         out.append({"id": r["id"], "ts": r["ts"], "action": r["action"], "label": (r["label"] or "").removeprefix(UNDO_MARK),
@@ -141,11 +156,26 @@ def _insert(con, table, row):
     con.execute(f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [row[c] for c in cols])
 
 
+def _put_back_rows(con, saved):
+    """Insert deleted items and their movements again, exactly as they were."""
+    for it in saved["items"]:
+        if con.execute("SELECT 1 FROM items WHERE id=? OR item_code=?", (it["id"], it["item_code"])).fetchone():
+            raise ValueError(tr("hx_err_exists"))
+        try:
+            _insert(con, "items", it)
+        except sqlite3.IntegrityError:
+            raise ValueError(tr("hx_err_exists")) from None
+    for m in saved["movements"]:
+        _insert(con, "movements", m)
+
+
+def _taken_back(con, entry, entry_id):
+    return ledger.take_back(con, entry["movement_id"], entry_id) if entry.get("movement_id") else None
+
+
 # ------------------------------------------------------------------ undo
 def undo(entry_id):
     """Reverse one journal entry. Raises ValueError with a readable message when it is no longer safe."""
-    import sqlite3
-    from personal_warehouse.core.formatting import qty_fmt
     photos_back = []
     with db() as con:
         con.execute("BEGIN IMMEDIATE")
@@ -185,23 +215,74 @@ def undo(entry_id):
             for ph in photos:
                 trash_photo(ph)
 
+        elif act == "import":                                    # all items of the file, or none
+            moves = []
+            for it in after["items"]:
+                now = snapshot(con, it["id"])
+                rows = [dict(m) for m in con.execute("SELECT * FROM movements WHERE item_id=? ORDER BY id", (it["id"],))]
+                if not now or _state(now) != _state(it) or now["quantity"] != it["quantity"] or len(rows) != (1 if it["quantity"] > 0 else 0):
+                    raise ValueError(tr("hx_err_import", it["item_code"], it["name"]))
+                moves += rows
+            for it in after["items"]:
+                con.execute("DELETE FROM movements WHERE item_id=?", (it["id"],))
+                con.execute("DELETE FROM items WHERE id=?", (it["id"],))
+            log(con, "import_undo", None, mark, {"items": after["items"], "movements": moves})
+
+        elif act == "import_undo":
+            _put_back_rows(con, before)
+            log(con, "import", None, mark, None, {"items": before["items"]})
+
         elif act == "delete":
-            for it in before["items"]:
-                if con.execute("SELECT 1 FROM items WHERE id=? OR item_code=?", (it["id"], it["item_code"])).fetchone():
-                    raise ValueError(tr("hx_err_exists"))
-                try:
-                    _insert(con, "items", it)
-                except sqlite3.IntegrityError:
-                    raise ValueError(tr("hx_err_exists")) from None
-            for m in before["movements"]:
-                _insert(con, "movements", m)
+            _put_back_rows(con, before)
             photos_back += [p for p in before.get("photos", []) if p]
             it = before["items"][0]
             restored = snapshot(con, it["id"])
             restored["_restored_movements"] = before["movements"]
             log(con, "create", it["id"], mark, None, restored)
 
-        elif act == "movement":
+        elif act == "slip":                                      # every line, or none
+            lines = []
+            for ln in after["lines"]:
+                was = snapshot(con, ln["item_id"])
+                if not was:
+                    raise ValueError(tr("hx_err_slip"))
+                mid = ledger.take_back(con, ln["movement_id"], entry_id)
+                if mid is None:
+                    raise ValueError(tr("hx_err_slip"))
+                lines.append({**ln, "qty": -ln["qty"], "movement_id": mid, "qty_before": was["quantity"],
+                              "qty_after": snapshot(con, ln["item_id"])["quantity"]})
+            log(con, "slip", None, mark, None, {**{k: v for k, v in after.items() if not k.startswith("_")}, "lines": lines})
+
+        elif act == "layout":
+            if not places.is_current(after["layout"]):
+                raise ValueError(tr("hx_err_layout"))
+            back = [[iid2, s2, p2, s, p] for iid2, s, p, s2, p2 in after["moved"]]
+            scopes = {n: o for o, n in after["scopes"].items()}
+            places.apply(con, before["layout"], back, scopes)
+            log(con, "layout", None, mark, {"layout": after["layout"]}, {"layout": before["layout"], "moved": back, "scopes": scopes})
+
+        elif act == "count":                                     # every correction of a stocktake, or none
+            lines = []
+            for ln in after["lines"]:
+                was = snapshot(con, ln["item_id"])
+                if not was:
+                    raise ValueError(tr("hx_err_count"))
+                delta = ln["qty_before"] - ln["qty_after"]
+                if was["quantity"] + delta < -1e-9:
+                    raise ValueError(f'{was["item_code"]} {was["name"]}: ' + tr("hx_err_stock", qty_fmt(was["quantity"])))
+                new = max(0.0, was["quantity"] + delta)
+                _, mid, was_q, new_q, _ = ledger.post(con, ln["item_id"], "Adjustment", new, new - was["quantity"], f"Undo #{entry_id}")
+                lines.append({"item_id": ln["item_id"], "qty_before": was_q, "qty_after": new_q, "movement_id": mid})
+            undoing = not after.get("_undo_depth", 0) % 2
+            con.execute("UPDATE counts SET status=? WHERE id=?", ("undone" if undoing else "done", after["count_id"]))
+            log(con, "count", None, mark, None, {**{k: v for k, v in after.items() if not k.startswith("_")}, "lines": lines})
+
+        elif act == "movement" and cur and (mid := _taken_back(con, after, entry_id)):
+            log(con, "movement", iid, mark, None, {**{k: v for k, v in after.items() if not k.startswith("_")}, "qty": -after["qty"],
+                                                    "movement_id": mid, "qty_before": cur["quantity"],
+                                                    "qty_after": snapshot(con, iid)["quantity"]})
+
+        elif act == "movement":                                  # a count, or an entry of a version before 3.9
             if not cur:
                 raise ValueError(tr("hx_err_missing"))
             new = cur["quantity"] - (after["qty_after"] - after["qty_before"])

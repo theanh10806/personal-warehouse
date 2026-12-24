@@ -4,9 +4,9 @@ from personal_warehouse.i18n.core import add as _t
 
 
 _t("map_title", "Sơ đồ kho", "Storage map", "خريطة التخزين")
-_t("map_sub", "3 khu × 8 ngăn = 24 vị trí cố định (A1…C8). Màu càng đậm = càng nhiều mặt hàng; bấm một ô để xem hàng bên trong.",
-   "3 sections × 8 parts = 24 fixed locations (A1…C8). Darker = more items; click a cell to see what is inside.",
-   "3 أقسام × 8 أجزاء = 24 موقعًا ثابتًا (A1…C8). كلما كان اللون أغمق زادت الأصناف؛ اضغط على خلية لعرض محتواها.")
+_t("map_sub", "Các khu và ngăn trong kho của bạn. Màu càng đậm = càng nhiều mặt hàng; bấm một ô để xem hàng bên trong.",
+   "The sections and parts of your warehouse. Darker = more items; click a cell to see what is inside.",
+   "أقسام وخانات مستودعك. كلما كان اللون أغمق زادت الأصناف؛ اضغط على خلية لعرض محتواها.")
 _t("section_big", "KHU {0}", "SECTION {0}", "القسم {0}")
 _t("loc_cell", "{0}\n{1} mặt hàng • {2} sp", "{0}\n{1} items • {2} units", "{0}\n{1} صنف • {2} وحدة")
 _t("map_view_flat", "Mặt bằng", "Floor plan", "المخطط")

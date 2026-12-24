@@ -1,0 +1,11 @@
+Bản 3.9.0 giúp nhập hàng nhanh hơn, có báo cáo và nhắc khi hàng sắp hết.
+
+• Nhập danh sách từ Excel hoặc CSV, có xem trước.
+• Một phiếu nhập hoặc xuất nhiều món, chọn được ngày cũ.
+• Báo cáo nhập, xuất, tồn và lãi gộp theo khoảng ngày.
+• Kiểm kê bằng cách quét lần lượt.
+• Tự đặt khu, ngăn và chọn tiền tệ, có VND.
+• Thông báo Windows khi hàng sắp hết, đã hết hoặc sao lưu lỗi, lúc app đang mở. Phần nhắc khi đã đóng app chưa có trong bản Microsoft Store.
+• Sửa lỗi giá 15.000 bị lưu thành 15. Sao lưu và khôi phục an toàn hơn. Tìm tiếng Việt không cần gõ dấu.
+
+Lưu ý: dữ liệu kho, gồm cả giá và tồn, được nâng lên định dạng mới. Bản 3.8.2 trở về trước không mở lại được. App tự lưu một bản sao trước khi nâng.

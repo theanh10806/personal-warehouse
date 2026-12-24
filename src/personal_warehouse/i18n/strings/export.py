@@ -3,8 +3,8 @@
 from personal_warehouse.i18n.core import add as _t
 
 
-_t("x_profit", "Lãi / đơn vị (USD)", "Profit/unit (USD)", "الربح / الوحدة (USD)")
-_t("x_stockval", "Giá trị tồn (giá vốn, USD)", "Stock value (cost, USD)", "قيمة المخزون (التكلفة، USD)")
+_t("x_profit", "Lãi / đơn vị (¤)", "Profit/unit (¤)", "الربح / الوحدة (¤)")
+_t("x_stockval", "Giá trị tồn (giá vốn, ¤)", "Stock value (cost, ¤)", "قيمة المخزون (التكلفة، ¤)")
 _t("x_photo", "File ảnh", "Photo file", "ملف الصورة")
 _t("x_status", "Trạng thái", "Status", "الحالة")
 _t("x_active", "Đang dùng", "Active", "نشط")

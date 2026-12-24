@@ -32,6 +32,8 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "settings.json")
     from personal_warehouse.core.database import init_db
     init_db()
+    from personal_warehouse.core import options
+    options.set_currency("USD")                                         # most tests check two decimals; VND: test_currency
     return tmp_path
 
 

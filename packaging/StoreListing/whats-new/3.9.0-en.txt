@@ -1,0 +1,11 @@
+Version 3.9.0 brings faster data entry, reports and low stock reminders.
+
+• Import a list from Excel or CSV, with a preview.
+• Stock in or out for many items on one slip, with past dates.
+• Reports of stock in, stock out, balance and gross profit for any period.
+• Stocktake by scanning items one after another.
+• Name your own areas and shelves, and choose your currency.
+• Windows notifications when an item runs low or out, or a backup fails, while the app is open. The reminder for when the app is closed is not in the Microsoft Store version yet.
+• Fixed: a price typed as 15.000 was saved as 15. Backups and recovery are safer. Vietnamese search works without accents.
+
+Please note: your warehouse data, prices and stock included, moves to a new format. Version 3.8.2 and older cannot open it afterwards. The app saves a backup copy before the upgrade.

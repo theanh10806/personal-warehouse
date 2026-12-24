@@ -59,8 +59,18 @@ Source: "..\dist\PersonalWarehouse\*"; DestDir: "{app}"; \
   Excludes: "__pycache__\*, *.pyc, *.pyo, *.pdb, *.chm"
 
 [Icons]
-Name: "{group}\Personal Warehouse"; Filename: "{app}\PersonalWarehouse.exe"
-Name: "{autodesktop}\Personal Warehouse"; Filename: "{app}\PersonalWarehouse.exe"; Tasks: desktopicon
+Name: "{group}\Personal Warehouse"; Filename: "{app}\PersonalWarehouse.exe"; AppUserModelID: "PersonalWarehouse.App"
+Name: "{autodesktop}\Personal Warehouse"; Filename: "{app}\PersonalWarehouse.exe"; Tasks: desktopicon; AppUserModelID: "PersonalWarehouse.App"
+
+; Written by the app, removed with it: the notification name, and the stock check at sign-in (see closed_check.py).
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\PersonalWarehouse.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "PersonalWarehouseCheck"; \
+  Flags: uninsdeletevalue dontcreatekey
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""PersonalWarehouseCheck-{username}"""; \
+  Flags: runhidden; RunOnceId: "RemoveDailyCheck"
 
 [Run]
 Filename: "{app}\PersonalWarehouse.exe"; Description: "Launch Personal Warehouse"; \
